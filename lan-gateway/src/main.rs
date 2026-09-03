@@ -75,6 +75,7 @@ struct InputState {
 struct AppState {
     config: Config,
     streams: AtomicUsize,
+    active_streams: Mutex<HashMap<String, u64>>,
     input: Mutex<InputState>,
 }
 
@@ -107,6 +108,7 @@ fn run() -> Result<(), String> {
     let state = Arc::new(AppState {
         config: config.clone(),
         streams: AtomicUsize::new(0),
+        active_streams: Mutex::new(HashMap::new()),
         input: Mutex::new(InputState::default()),
     });
 
@@ -370,7 +372,20 @@ fn handle_connection(
             .get("display")
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
-        return stream_display(stream, index, state);
+        let client = match params.get("client") {
+            Some(client) if valid_stream_client(client) => client.to_owned(),
+            _ => return write_response(&mut stream, 400, "text/plain", b"Invalid client", &[]),
+        };
+        let generation = match params
+            .get("generation")
+            .and_then(|value| value.parse().ok())
+        {
+            Some(generation) => generation,
+            None => {
+                return write_response(&mut stream, 400, "text/plain", b"Invalid generation", &[])
+            }
+        };
+        return stream_display(stream, index, client, generation, state);
     }
     if request.method == "POST" && path == "/api/input" {
         if state.config.view_only {
@@ -587,20 +602,94 @@ fn json_escape(value: &str) -> String {
         .collect()
 }
 
-struct StreamGuard<'a>(&'a AtomicUsize);
+fn valid_stream_client(value: &str) -> bool {
+    (8..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
 
-impl Drop for StreamGuard<'_> {
+struct StreamGuard {
+    state: Arc<AppState>,
+    client: String,
+    generation: u64,
+}
+
+impl Drop for StreamGuard {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
+        self.state.streams.fetch_sub(1, Ordering::AcqRel);
+        if let Err(error) = remove_stream_if_current(&self.state, &self.client, self.generation) {
+            eprintln!("{error}");
+        }
     }
 }
 
-fn stream_display(mut stream: TcpStream, index: usize, state: Arc<AppState>) -> io::Result<()> {
-    if state.streams.fetch_add(1, Ordering::AcqRel) >= MAX_STREAMS {
-        state.streams.fetch_sub(1, Ordering::AcqRel);
-        return write_response(&mut stream, 429, "text/plain", b"Too many streams", &[]);
+fn remove_stream_if_current(state: &AppState, client: &str, generation: u64) -> io::Result<()> {
+    let mut active = state
+        .active_streams
+        .lock()
+        .map_err(|_| io::Error::other("active stream registry is unavailable"))?;
+    if active.get(client) == Some(&generation) {
+        active.remove(client);
     }
-    let _guard = StreamGuard(&state.streams);
+    Ok(())
+}
+
+fn stream_is_current(state: &AppState, client: &str, generation: u64) -> io::Result<bool> {
+    let active = state
+        .active_streams
+        .lock()
+        .map_err(|_| io::Error::other("active stream registry is unavailable"))?;
+    Ok(active.get(client) == Some(&generation))
+}
+
+fn reserve_stream(
+    state: &Arc<AppState>,
+    client: String,
+    generation: u64,
+) -> io::Result<Option<StreamGuard>> {
+    state
+        .active_streams
+        .lock()
+        .map_err(|_| io::Error::other("active stream registry is unavailable"))?
+        .insert(client.clone(), generation);
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if !stream_is_current(state, &client, generation)? {
+            return Ok(None);
+        }
+        if state
+            .streams
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < MAX_STREAMS).then_some(count + 1)
+            })
+            .is_ok()
+        {
+            return Ok(Some(StreamGuard {
+                state: Arc::clone(state),
+                client,
+                generation,
+            }));
+        }
+        if Instant::now() >= deadline {
+            remove_stream_if_current(state, &client, generation)?;
+            return Ok(None);
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn stream_display(
+    mut stream: TcpStream,
+    index: usize,
+    client: String,
+    generation: u64,
+    state: Arc<AppState>,
+) -> io::Result<()> {
+    let Some(_guard) = reserve_stream(&state, client.clone(), generation)? else {
+        return write_response(&mut stream, 429, "text/plain", b"Stream superseded", &[]);
+    };
     let display = displays()
         .map_err(io::Error::other)?
         .into_iter()
@@ -611,9 +700,29 @@ fn stream_display(mut stream: TcpStream, index: usize, state: Arc<AppState>) -> 
         "HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=rdframe\r\nCache-Control: no-store, no-cache\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
     )?;
     let frame_time = Duration::from_millis(1000 / u64::from(state.config.fps));
+    let mut capture_failures = 0;
     loop {
+        if !stream_is_current(&state, &client, generation)? {
+            return Ok(());
+        }
         let started = Instant::now();
-        let jpeg = capture_jpeg(&display, state.config.max_width, state.config.jpeg_quality)?;
+        let jpeg = match capture_jpeg(&display, state.config.max_width, state.config.jpeg_quality) {
+            Ok(jpeg) => {
+                capture_failures = 0;
+                jpeg
+            }
+            Err(error) => {
+                capture_failures += 1;
+                if capture_failures >= 6 {
+                    return Err(error);
+                }
+                thread::sleep(frame_time);
+                continue;
+            }
+        };
+        if !stream_is_current(&state, &client, generation)? {
+            return Ok(());
+        }
         write!(
             stream,
             "--rdframe\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
@@ -894,5 +1003,44 @@ mod tests {
         assert!(constant_time_eq(b"same", b"same"));
         assert!(!constant_time_eq(b"same", b"different"));
         assert!(!constant_time_eq(b"same", b"sam"));
+    }
+
+    #[test]
+    fn stream_client_ids_are_bounded_and_plain_ascii() {
+        assert!(valid_stream_client("9a4dc5e0-13b8-4f77"));
+        assert!(!valid_stream_client("short"));
+        assert!(!valid_stream_client("not/a/client"));
+        assert!(!valid_stream_client(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn superseded_stream_cannot_remove_its_replacement() {
+        let state = Arc::new(AppState {
+            config: Config {
+                bind: "127.0.0.1:6080".parse().unwrap(),
+                token: Arc::from("test-token"),
+                max_width: 1600,
+                fps: 6,
+                jpeg_quality: 68,
+                view_only: false,
+            },
+            streams: AtomicUsize::new(0),
+            active_streams: Mutex::new(HashMap::new()),
+            input: Mutex::new(InputState::default()),
+        });
+        let first = reserve_stream(&state, "browser-1".to_owned(), 1)
+            .unwrap()
+            .unwrap();
+        let second = reserve_stream(&state, "browser-1".to_owned(), 2)
+            .unwrap()
+            .unwrap();
+
+        assert!(!stream_is_current(&state, "browser-1", 1).unwrap());
+        assert!(stream_is_current(&state, "browser-1", 2).unwrap());
+        drop(first);
+        assert!(stream_is_current(&state, "browser-1", 2).unwrap());
+        drop(second);
+        assert!(!stream_is_current(&state, "browser-1", 2).unwrap());
+        assert_eq!(state.streams.load(Ordering::Acquire), 0);
     }
 }

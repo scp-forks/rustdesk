@@ -15,9 +15,9 @@ Create the private local signing identity once, then build and install:
 
 The signing identity remains in the login keychain and gives every rebuild the same macOS code identity. Keep the app at `~/Applications/RustDesk LAN.app`, keep the bundle identifier `com.scpforks.rustdesk.lan`, and keep signing with `RustDesk LAN Local Code Signing`. Screen Recording and Accessibility approvals then carry forward across rebuilds. The installer refuses to use an ad-hoc signature or to build without the stable identity.
 
-Installation does not start the gateway and does not create a LaunchAgent, Login Item, Background Item, or other automatic-start configuration. It installs **Start RustDesk LAN**, **Stop RustDesk LAN**, and **RustDesk LAN Status** into the existing `~/raycast-scripts` directory.
+Installation does not start the gateway and does not create a LaunchAgent, Login Item, Background Item, or other automatic-start configuration. Raycast shows one **RustDesk LAN** Application result with the custom three-display LAN icon. Earlier Start, Stop, and Status Script Commands are removed during installation because their controls are available from the menu-bar app.
 
-The fourth Raycast result, **RustDesk LAN** with type **Application**, launches the menu-bar controller and starts the gateway. The menu-bar icon provides live status, Start Gateway, Stop Gateway, Copy URL, Copy Access Token, and Quit RustDesk LAN. Stop halts screen access but keeps the explicitly launched controller available; Quit stops the gateway and removes the menu icon. Starting through the Raycast script also ensures the menu icon is present.
+The **RustDesk LAN** Application launches the menu-bar controller and starts the gateway. The menu-bar icon provides live status, Start Gateway, Stop Gateway, Copy URL, Copy Access Token, and Quit RustDesk LAN. Stop halts screen access but keeps the explicitly launched controller available; Quit stops the gateway and removes the menu icon.
 
 Use those controls or run the sealed scripts directly:
 
@@ -51,6 +51,7 @@ Bind to the Mac's WireGuard address when starting, for example `RUSTDESK_LAN_BIN
 
 - The current LAN transport is HTTP. Use it only on a trusted LAN or inside WireGuard; the access token is not protected from packet capture on a hostile LAN.
 - The UI supports display selection, direct pointer/touch control, drag, right click, wheel/trackpad scrolling, text entry, common navigation keys, and modifier-assisted shortcuts.
+- The Safari viewer uses the dynamic viewport and contains the entire selected display without cropping. Display switches supersede that browser's previous MJPEG response, preventing abandoned Safari connections from exhausting the stream limit; transient capture failures reconnect automatically.
 - MJPEG favors auditability and Safari compatibility over bandwidth efficiency. Defaults are 1600 pixels wide, 6 FPS, JPEG quality 68. Higher settings are available through the command line.
 - Audio, clipboard, file transfer, and unattended access while no user is logged in are intentionally out of scope.
 
@@ -67,3 +68,5 @@ Keep this work on `feature/internal-lan-appliance`. Merge upstream RustDesk into
 Because this directory is its own Cargo workspace and existing RustDesk source is untouched, upstream merges should normally require no gateway conflict resolution.
 
 See [OPERATIONS.md](OPERATIONS.md) for the complete update, signing, Raycast, audit, backup, and recovery runbook.
+
+The application icon source is `assets/AppIcon-1024.png`. `scripts/build-macos-icon.sh` deterministically produces the signed multi-resolution ICNS during installation.

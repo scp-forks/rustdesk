@@ -37,12 +37,17 @@ fi
 
 for command_name in start stop status; do
   command_path="$RAYCAST_DIRECTORY/${command_name}-rustdesk-lan.sh"
-  if [[ ! -x "$command_path" ]]; then
-    echo "FAIL: missing Raycast command: $command_path" >&2
+  if [[ -e "$command_path" ]]; then
+    echo "FAIL: redundant Raycast command still exists: $command_path" >&2
     exit 1
   fi
 done
 
+if [[ ! -f "$APP_DIR/Contents/Resources/RustDeskLAN.icns" ]]; then
+  echo "FAIL: installed application icon is missing." >&2
+  exit 1
+fi
+
 echo "$designated_requirement"
-echo "PASS: stable signature, Raycast controls installed, and no automatic-start item exists."
+echo "PASS: stable signature, single Raycast application, custom icon, and no automatic-start item."
 "$APP_DIR/Contents/Resources/status-macos.sh"

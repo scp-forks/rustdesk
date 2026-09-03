@@ -37,7 +37,7 @@ The installer:
 3. Builds the isolated `lan-gateway` Cargo workspace.
 4. Installs and signs `~/Applications/RustDesk LAN.app`.
 5. Preserves the existing access token.
-6. Installs Raycast controls into `~/raycast-scripts`.
+6. Registers the application with Launch Services and removes the three obsolete Raycast Script Commands.
 7. Leaves the gateway stopped.
 
 It does not create a LaunchAgent, Login Item, Background Item, daemon, or scheduled task.
@@ -55,14 +55,11 @@ Do not run `tccutil reset` as routine maintenance. It erases approval and forces
 
 ## Everyday operation
 
-Raycast provides four results:
+Raycast provides one result:
 
 - **RustDesk LAN** (Application) — launches the menu-bar controller and starts the gateway.
-- **Start RustDesk LAN** — starts the gateway on demand.
-- **Stop RustDesk LAN** — stops only the installed gateway process recorded in its PID file.
-- **RustDesk LAN Status** — reports whether it is running and its URL.
 
-Launching either the Application or Start command ensures the menu-bar icon is present. Its menu provides live status, Start Gateway, Stop Gateway, Copy URL, Copy Access Token, and Quit RustDesk LAN. **Stop Gateway** halts capture and network listening but keeps the controller open. **Quit RustDesk LAN** stops the gateway, exits the controller, and removes the icon. The controller exists only after an explicit launch and is never registered to start at login.
+Launching the Application displays the custom three-display LAN icon in the menu bar. Its menu provides live status, Start Gateway, Stop Gateway, Copy URL, Copy Access Token, and Quit RustDesk LAN. **Stop Gateway** halts capture and network listening but keeps the controller open. **Quit RustDesk LAN** stops the gateway, exits the controller, and removes the icon. The controller exists only after an explicit launch and is never registered to start at login.
 
 The equivalent direct commands are:
 
@@ -77,6 +74,8 @@ The default URL is `http://192.168.1.224:6080`. The access token is stored with 
 ```text
 ~/Library/Application Support/RustDesk LAN/access-token
 ```
+
+On iPad Safari, the full selected desktop is letterboxed inside the available dynamic viewport; it should not extend beneath Safari's controls. Each display selection carries a per-browser generation number. A newer selection invalidates its older MJPEG response on the server, so rapid switching cannot consume the two-stream safety limit. The client retries a transiently interrupted current stream without claiming that Screen Recording permission was lost.
 
 To bind a changed private address for one launch:
 
@@ -128,15 +127,17 @@ The first command should succeed. The second should report that the service cann
 
 ## Raycast maintenance
 
-The tracked Raycast scripts live in `lan-gateway/raycast/`. The installer copies them into `~/raycast-scripts`, which is this Mac's existing Script Commands directory. Raycast documents Script Commands and directory registration in its [manual](https://manual.raycast.com/script-commands).
+The installed `.app` is registered with Launch Services and appears in Raycast as a normal Application. The installer also removes the obsolete `start-rustdesk-lan.sh`, `stop-rustdesk-lan.sh`, and `status-rustdesk-lan.sh` commands from this Mac's existing `~/raycast-scripts` directory.
 
-Re-run this command if only the Raycast wrappers need refreshing:
+Re-run this command if only Raycast registration or cleanup needs refreshing:
 
 ```sh
-./lan-gateway/scripts/install-raycast.sh
+./lan-gateway/scripts/sync-raycast.sh
 ```
 
-If Raycast stops indexing that directory, open Raycast Settings → Script Commands → Add Script Directory and select `~/raycast-scripts`.
+Raycast documents its Application search and Script Commands in its [manual](https://manual.raycast.com).
+
+The custom icon source is `lan-gateway/assets/AppIcon-1024.png`. `scripts/build-macos-icon.sh` scales it and packages the ICNS representations without an external dependency. The installer sets `CFBundleIconFile`, re-registers the app with Launch Services, and removes the three obsolete Script Commands so Raycast presents one Application result.
 
 ## Signing identity backup and recovery
 

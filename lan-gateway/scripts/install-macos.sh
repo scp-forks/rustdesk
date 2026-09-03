@@ -27,6 +27,7 @@ install -m 0755 "$ROOT/lan-gateway/target/release/rustdesk-lan" "$CONTENTS/MacOS
 install -m 0755 "$ROOT/lan-gateway/scripts/start-macos.sh" "$CONTENTS/Resources/start-macos.sh"
 install -m 0755 "$ROOT/lan-gateway/scripts/stop-macos.sh" "$CONTENTS/Resources/stop-macos.sh"
 install -m 0755 "$ROOT/lan-gateway/scripts/status-macos.sh" "$CONTENTS/Resources/status-macos.sh"
+"$ROOT/lan-gateway/scripts/build-macos-icon.sh" "$CONTENTS/Resources/RustDeskLAN.icns"
 if [[ ! -f "$SUPPORT/access-token" ]]; then
   /usr/bin/openssl rand -hex 24 > "$SUPPORT/access-token"
   chmod 0600 "$SUPPORT/access-token"
@@ -39,6 +40,7 @@ fi
 /usr/libexec/PlistBuddy -c 'Add :CFBundleExecutable string rustdesk-lan' "$CONTENTS/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add :CFBundlePackageType string APPL' "$CONTENTS/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add :CFBundleShortVersionString string 0.1.0' "$CONTENTS/Info.plist"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string RustDeskLAN' "$CONTENTS/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add :LSUIElement bool true' "$CONTENTS/Info.plist"
 /usr/bin/codesign --force --keychain "$KEYCHAIN" --sign "$SIGNING_IDENTITY" --timestamp=none \
   --identifier com.scpforks.rustdesk.lan "$APP_DIR"
@@ -54,7 +56,7 @@ if [[ "$designated_requirement" != *'identifier "com.scpforks.rustdesk.lan"'* ]]
   exit 1
 fi
 
-"$ROOT/lan-gateway/scripts/install-raycast.sh"
+"$ROOT/lan-gateway/scripts/sync-raycast.sh"
 
 echo "Installed RustDesk LAN at $APP_DIR"
 echo "Access token: $(<"$SUPPORT/access-token")"

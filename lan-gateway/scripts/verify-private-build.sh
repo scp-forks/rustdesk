@@ -12,7 +12,7 @@ cargo build --locked --release --manifest-path "$MANIFEST"
 
 if rg -n 'TcpStream::connect|UdpSocket|reqwest|hyper|curl|rustdesk\.com|api\.github\.com|telemetry|analytics|sentry|rendezvous' \
   "$ROOT/lan-gateway/src" "$ROOT/lan-gateway/web" "$ROOT/lan-gateway/macos" \
-  "$ROOT/lan-gateway/build.rs" "$MANIFEST"; then
+  "$ROOT/lan-gateway/tools" "$ROOT/lan-gateway/build.rs" "$MANIFEST"; then
   echo "Outbound-network or telemetry marker found in gateway source." >&2
   exit 1
 fi

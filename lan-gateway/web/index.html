@@ -9,25 +9,26 @@
   <style>
     :root { color-scheme: dark; font: 16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #070b12; color: #edf3ff; }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100dvh; background: radial-gradient(circle at 50% -20%, #18345f, #070b12 55%); }
+    html, body { width: 100%; height: 100%; overflow: hidden; }
+    body { margin: 0; height: 100vh; height: 100dvh; background: radial-gradient(circle at 50% -20%, #18345f, #070b12 55%); }
     button, input, textarea { font: inherit; }
     button { color: inherit; background: #17243a; border: 1px solid #334b6c; border-radius: 12px; padding: .72rem 1rem; }
     button:active, button.active { background: #24528a; }
     .hidden { display: none !important; }
-    #login { min-height: 100dvh; display: grid; place-items: center; padding: 24px; }
+    #login { height: 100%; display: grid; place-items: center; padding: 24px; }
     .card { width: min(430px, 100%); padding: 28px; border: 1px solid #253653; border-radius: 20px; background: rgba(10, 18, 31, .92); box-shadow: 0 24px 80px #0009; }
     h1 { font-size: 1.45rem; margin: 0 0 8px; }
     p { color: #a9b8cf; line-height: 1.45; }
     input, textarea { width: 100%; color: #fff; background: #0b1320; border: 1px solid #3b5273; border-radius: 12px; padding: .85rem; }
     #login button { width: 100%; margin-top: 12px; background: #1768c7; border-color: #3a8ff0; }
     #error { min-height: 1.25em; color: #ff9b9b; }
-    #app { min-height: 100dvh; display: grid; grid-template-rows: auto 1fr auto; }
+    #app { width: 100%; height: 100%; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
     header { display: flex; gap: 8px; align-items: center; padding: max(10px, env(safe-area-inset-top)) 12px 10px; overflow-x: auto; background: #09111ee8; border-bottom: 1px solid #253653; }
     #displays { display: flex; gap: 8px; }
     .brand { font-weight: 700; white-space: nowrap; margin-right: 4px; }
     #status { margin-left: auto; color: #86d49b; font-size: .85rem; white-space: nowrap; }
-    main { min-height: 0; display: grid; place-items: center; overflow: hidden; padding: 8px; }
-    #screen { display: block; max-width: 100%; max-height: 100%; object-fit: contain; touch-action: none; user-select: none; -webkit-user-drag: none; background: #000; border-radius: 6px; box-shadow: 0 10px 40px #000c; }
+    main { width: 100%; height: 100%; min-width: 0; min-height: 0; display: grid; place-items: center; overflow: hidden; padding: 8px; }
+    #screen { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; touch-action: none; user-select: none; -webkit-user-drag: none; background: #000; border-radius: 6px; box-shadow: 0 10px 40px #000c; }
     footer { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; padding: 10px max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); background: #09111ee8; border-top: 1px solid #253653; }
     #keys { display: flex; gap: 6px; overflow-x: auto; }
     #textPanel { position: fixed; inset: auto 10px calc(74px + env(safe-area-inset-bottom)) 10px; display: flex; gap: 8px; padding: 10px; background: #111d30; border: 1px solid #334b6c; border-radius: 14px; box-shadow: 0 10px 40px #000c; }
@@ -62,7 +63,9 @@
   </section>
   <script>
     const $ = id => document.getElementById(id);
+    const streamClient = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     let display = 0, rightClick = false, modifiers = 0, movePending = false, lastPoint = null;
+    let streamGeneration = 0, retryTimer = null;
     async function api(path, options = {}) {
       options.headers = {...options.headers, 'X-RustDesk-LAN': '1'};
       const response = await fetch(path, options);
@@ -93,7 +96,29 @@
       display = index;
       [...$('displays').children].forEach(b => b.classList.remove('active'));
       button?.classList.add('active');
-      $('screen').src = `/stream.mjpg?display=${index}&t=${Date.now()}`;
+      startStream(index);
+    }
+    function startStream(index) {
+      clearTimeout(retryTimer);
+      const generation = ++streamGeneration;
+      const previous = $('screen');
+      previous.removeAttribute('src');
+      const image = document.createElement('img');
+      image.id = 'screen';
+      image.alt = 'Selected Mac display';
+      bindScreenInput(image);
+      image.onerror = () => {
+        if (generation !== streamGeneration) return;
+        if (!$('status').textContent.includes('permission')) $('status').textContent = 'Stream interrupted — retrying…';
+        retryTimer = setTimeout(() => { if (generation === streamGeneration) startStream(display); }, 600);
+      };
+      image.onload = () => {
+        if (generation === streamGeneration && !$('status').textContent.includes('permission')) $('status').textContent = 'LAN only';
+      };
+      previous.replaceWith(image);
+      requestAnimationFrame(() => {
+        if (generation === streamGeneration) image.src = `/stream.mjpg?display=${index}&client=${encodeURIComponent(streamClient)}&generation=${generation}`;
+      });
     }
     $('loginForm').onsubmit = async event => {
       event.preventDefault(); $('error').textContent = '';
@@ -101,30 +126,30 @@
       catch (error) { $('error').textContent = error.message; }
     };
     function point(event) {
-      const rect = $('screen').getBoundingClientRect();
+      const rect = event.currentTarget.getBoundingClientRect();
       return {x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)), y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))};
     }
     function sendInput(values) { return api('/api/input', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams(values)}).catch(error => $('status').textContent = error.message); }
-    $('screen').onpointerdown = event => {
-      event.preventDefault(); $('screen').setPointerCapture(event.pointerId); const p = point(event);
-      if (rightClick) { sendInput({kind: 'rightclick', display, ...p}); rightClick = false; $('rightClick').classList.remove('active'); }
-      else sendInput({kind: 'down', display, ...p});
-    };
-    $('screen').onpointermove = event => {
-      if (!(event.buttons & 1)) return; lastPoint = point(event);
-      if (!movePending) { movePending = true; requestAnimationFrame(() => { movePending = false; if (lastPoint) sendInput({kind: 'move', display, ...lastPoint}); }); }
-    };
-    $('screen').onpointerup = event => { event.preventDefault(); sendInput({kind: 'up', display, ...point(event)}); };
-    $('screen').onpointercancel = event => sendInput({kind: 'up', display, ...point(event)});
-    $('screen').onwheel = event => { event.preventDefault(); sendInput({kind: 'scroll', dy: Math.round(event.deltaY)}); };
+    function bindScreenInput(image) {
+      image.onpointerdown = event => {
+        event.preventDefault(); image.setPointerCapture(event.pointerId); const p = point(event);
+        if (rightClick) { sendInput({kind: 'rightclick', display, ...p}); rightClick = false; $('rightClick').classList.remove('active'); }
+        else sendInput({kind: 'down', display, ...p});
+      };
+      image.onpointermove = event => {
+        if (!(event.buttons & 1)) return; lastPoint = point(event);
+        if (!movePending) { movePending = true; requestAnimationFrame(() => { movePending = false; if (lastPoint) sendInput({kind: 'move', display, ...lastPoint}); }); }
+      };
+      image.onpointerup = event => { event.preventDefault(); sendInput({kind: 'up', display, ...point(event)}); };
+      image.onpointercancel = event => sendInput({kind: 'up', display, ...point(event)});
+      image.onwheel = event => { event.preventDefault(); sendInput({kind: 'scroll', dy: Math.round(event.deltaY)}); };
+    }
     $('rightClick').onclick = () => { rightClick = !rightClick; $('rightClick').classList.toggle('active', rightClick); };
     document.querySelectorAll('[data-mod]').forEach(button => button.onclick = () => { const bit = Number(button.dataset.mod); modifiers ^= bit; button.classList.toggle('active', !!(modifiers & bit)); });
     document.querySelectorAll('[data-key]').forEach(button => button.onclick = () => sendInput({kind: 'key', key: button.dataset.key, modifiers}));
     $('textButton').onclick = () => { $('textPanel').classList.remove('hidden'); $('text').focus(); };
     $('closeText').onclick = () => $('textPanel').classList.add('hidden');
     $('sendText').onclick = () => { if ($('text').value) sendInput({kind: 'text', text: $('text').value}); $('text').value = ''; };
-    $('screen').onerror = () => $('status').textContent = 'Stream unavailable — check Screen Recording permission';
-    $('screen').onload = () => { if (!$('status').textContent.includes('permission')) $('status').textContent = 'LAN only'; };
     load();
   </script>
 </body>
