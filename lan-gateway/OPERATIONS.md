@@ -75,7 +75,9 @@ The default URL is `http://192.168.1.224:6080`. The access token is stored with 
 ~/Library/Application Support/RustDesk LAN/access-token
 ```
 
-On iPad Safari, the full selected desktop is letterboxed inside the available dynamic viewport; it should not extend beneath Safari's controls. Each display selection carries a per-browser generation number. A newer selection invalidates its older MJPEG response on the server, so rapid switching cannot consume the two-stream safety limit. The client retries a transiently interrupted current stream without claiming that Screen Recording permission was lost.
+On iPad Safari, the full selected desktop is letterboxed inside the available dynamic viewport; it should not extend beneath Safari's controls. Tap the corner-expand icon at the upper right for immersive view. This hides the RustDesk LAN header and input tray, removes viewer padding, and requests native browser fullscreen where Safari supports it. A translucent corner-collapse icon remains available to restore the controls.
+
+Each display selection carries a per-browser generation number. A newer selection invalidates its older MJPEG response on the server, so rapid switching cannot consume the two-stream safety limit. The client retries a transiently interrupted current stream without claiming that Screen Recording permission was lost.
 
 To bind a changed private address for one launch:
 

@@ -51,7 +51,7 @@ Bind to the Mac's WireGuard address when starting, for example `RUSTDESK_LAN_BIN
 
 - The current LAN transport is HTTP. Use it only on a trusted LAN or inside WireGuard; the access token is not protected from packet capture on a hostile LAN.
 - The UI supports display selection, direct pointer/touch control, drag, right click, wheel/trackpad scrolling, text entry, common navigation keys, and modifier-assisted shortcuts.
-- The Safari viewer uses the dynamic viewport and contains the entire selected display without cropping. Display switches supersede that browser's previous MJPEG response, preventing abandoned Safari connections from exhausting the stream limit; transient capture failures reconnect automatically.
+- The Safari viewer uses the dynamic viewport and contains the entire selected display without cropping. Its upper-right immersive-view button hides both control bars, removes viewer padding, and remains translucently available to restore the controls. Display switches supersede that browser's previous MJPEG response, preventing abandoned Safari connections from exhausting the stream limit; transient capture failures reconnect automatically.
 - MJPEG favors auditability and Safari compatibility over bandwidth efficiency. Defaults are 1600 pixels wide, 6 FPS, JPEG quality 68. Higher settings are available through the command line.
 - Audio, clipboard, file transfer, and unattended access while no user is logged in are intentionally out of scope.
 

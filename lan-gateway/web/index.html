@@ -22,14 +22,26 @@
     input, textarea { width: 100%; color: #fff; background: #0b1320; border: 1px solid #3b5273; border-radius: 12px; padding: .85rem; }
     #login button { width: 100%; margin-top: 12px; background: #1768c7; border-color: #3a8ff0; }
     #error { min-height: 1.25em; color: #ff9b9b; }
-    #app { width: 100%; height: 100%; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
-    header { display: flex; gap: 8px; align-items: center; padding: max(10px, env(safe-area-inset-top)) 12px 10px; overflow-x: auto; background: #09111ee8; border-bottom: 1px solid #253653; }
+    #app { position: relative; width: 100%; height: 100%; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+    header { display: flex; gap: 8px; align-items: center; padding: max(10px, env(safe-area-inset-top)) 64px 10px 12px; overflow-x: auto; background: #09111ee8; border-bottom: 1px solid #253653; }
     #displays { display: flex; gap: 8px; }
     .brand { font-weight: 700; white-space: nowrap; margin-right: 4px; }
     #status { margin-left: auto; color: #86d49b; font-size: .85rem; white-space: nowrap; }
     main { width: 100%; height: 100%; min-width: 0; min-height: 0; display: grid; place-items: center; overflow: hidden; padding: 8px; }
     #screen { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; touch-action: none; user-select: none; -webkit-user-drag: none; background: #000; border-radius: 6px; box-shadow: 0 10px 40px #000c; }
     footer { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; padding: 10px max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); background: #09111ee8; border-top: 1px solid #253653; }
+    #immersiveButton { position: fixed; z-index: 10; top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); width: 42px; height: 42px; display: grid; place-items: center; padding: 0; color: #e9f4ff; background: rgba(9, 17, 30, .66); border-color: rgba(155, 199, 255, .55); box-shadow: 0 4px 18px #0008; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); opacity: .78; }
+    #immersiveButton:active { opacity: 1; }
+    #immersiveButton svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    #immersiveButton .collapseIcon { display: none; }
+    #app.immersive { grid-template-rows: minmax(0, 1fr); background: #000; }
+    #app.immersive header, #app.immersive footer, #app.immersive #textPanel { display: none; }
+    #app.immersive main { padding: 0; }
+    #app.immersive #screen { border-radius: 0; box-shadow: none; }
+    #app.immersive #immersiveButton { top: max(8px, env(safe-area-inset-top)); background: rgba(9, 17, 30, .42); border-color: rgba(200, 225, 255, .42); opacity: .62; }
+    #app.immersive #immersiveButton:active { opacity: 1; }
+    #app.immersive #immersiveButton .expandIcon { display: none; }
+    #app.immersive #immersiveButton .collapseIcon { display: block; }
     #keys { display: flex; gap: 6px; overflow-x: auto; }
     #textPanel { position: fixed; inset: auto 10px calc(74px + env(safe-area-inset-bottom)) 10px; display: flex; gap: 8px; padding: 10px; background: #111d30; border: 1px solid #334b6c; border-radius: 14px; box-shadow: 0 10px 40px #000c; }
     #textPanel textarea { resize: none; min-height: 48px; }
@@ -59,6 +71,10 @@
       </div>
       <button id="textButton">Keyboard</button>
     </footer>
+    <button id="immersiveButton" type="button" title="Enter immersive view" aria-label="Enter immersive view">
+      <svg class="expandIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>
+      <svg class="collapseIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/></svg>
+    </button>
     <div id="textPanel" class="hidden"><textarea id="text" rows="1" placeholder="Type text to send"></textarea><button id="sendText">Send</button><button id="closeText">Close</button></div>
   </section>
   <script>
@@ -150,6 +166,25 @@
     $('textButton').onclick = () => { $('textPanel').classList.remove('hidden'); $('text').focus(); };
     $('closeText').onclick = () => $('textPanel').classList.add('hidden');
     $('sendText').onclick = () => { if ($('text').value) sendInput({kind: 'text', text: $('text').value}); $('text').value = ''; };
+    const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+    async function setImmersive(enabled) {
+      $('app').classList.toggle('immersive', enabled);
+      $('immersiveButton').title = enabled ? 'Show controls' : 'Enter immersive view';
+      $('immersiveButton').setAttribute('aria-label', enabled ? 'Show controls' : 'Enter immersive view');
+      const requestFullscreen = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
+      const exitFullscreen = document.exitFullscreen || document.webkitExitFullscreen;
+      if (enabled && !fullscreenElement() && requestFullscreen) {
+        try { await requestFullscreen.call(document.documentElement); } catch (_) {}
+      } else if (!enabled && fullscreenElement() && exitFullscreen) {
+        try { await exitFullscreen.call(document); } catch (_) {}
+      }
+    }
+    $('immersiveButton').onclick = () => setImmersive(!$('app').classList.contains('immersive'));
+    const handleFullscreenChange = () => {
+      if (!fullscreenElement() && $('app').classList.contains('immersive')) setImmersive(false);
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
     load();
   </script>
 </body>
