@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>RustDesk LAN</title>
+  <style>
+    :root { color-scheme: dark; font: 16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #070b12; color: #edf3ff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; background: radial-gradient(circle at 50% -20%, #18345f, #070b12 55%); }
+    button, input, textarea { font: inherit; }
+    button { color: inherit; background: #17243a; border: 1px solid #334b6c; border-radius: 12px; padding: .72rem 1rem; }
+    button:active, button.active { background: #24528a; }
+    .hidden { display: none !important; }
+    #login { min-height: 100dvh; display: grid; place-items: center; padding: 24px; }
+    .card { width: min(430px, 100%); padding: 28px; border: 1px solid #253653; border-radius: 20px; background: rgba(10, 18, 31, .92); box-shadow: 0 24px 80px #0009; }
+    h1 { font-size: 1.45rem; margin: 0 0 8px; }
+    p { color: #a9b8cf; line-height: 1.45; }
+    input, textarea { width: 100%; color: #fff; background: #0b1320; border: 1px solid #3b5273; border-radius: 12px; padding: .85rem; }
+    #login button { width: 100%; margin-top: 12px; background: #1768c7; border-color: #3a8ff0; }
+    #error { min-height: 1.25em; color: #ff9b9b; }
+    #app { min-height: 100dvh; display: grid; grid-template-rows: auto 1fr auto; }
+    header { display: flex; gap: 8px; align-items: center; padding: max(10px, env(safe-area-inset-top)) 12px 10px; overflow-x: auto; background: #09111ee8; border-bottom: 1px solid #253653; }
+    #displays { display: flex; gap: 8px; }
+    .brand { font-weight: 700; white-space: nowrap; margin-right: 4px; }
+    #status { margin-left: auto; color: #86d49b; font-size: .85rem; white-space: nowrap; }
+    main { min-height: 0; display: grid; place-items: center; overflow: hidden; padding: 8px; }
+    #screen { display: block; max-width: 100%; max-height: 100%; object-fit: contain; touch-action: none; user-select: none; -webkit-user-drag: none; background: #000; border-radius: 6px; box-shadow: 0 10px 40px #000c; }
+    footer { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; padding: 10px max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); background: #09111ee8; border-top: 1px solid #253653; }
+    #keys { display: flex; gap: 6px; overflow-x: auto; }
+    #textPanel { position: fixed; inset: auto 10px calc(74px + env(safe-area-inset-bottom)) 10px; display: flex; gap: 8px; padding: 10px; background: #111d30; border: 1px solid #334b6c; border-radius: 14px; box-shadow: 0 10px 40px #000c; }
+    #textPanel textarea { resize: none; min-height: 48px; }
+    .danger { color: #ffc3c3; }
+    @media (max-width: 700px) { .brand { display: none; } footer { grid-template-columns: auto 1fr; } #status { display: none; } }
+  </style>
+</head>
+<body>
+  <section id="login">
+    <form class="card" id="loginForm">
+      <h1>RustDesk LAN</h1>
+      <p>Private access to this Mac. Enter the access token created during installation.</p>
+      <input id="token" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" placeholder="Access token" required>
+      <button type="submit">Connect</button>
+      <p id="error"></p>
+    </form>
+  </section>
+  <section id="app" class="hidden">
+    <header><span class="brand">RustDesk LAN</span><nav id="displays"></nav><span id="status">LAN only</span></header>
+    <main><img id="screen" alt="Selected Mac display"></main>
+    <footer id="controls">
+      <button id="rightClick" title="Next tap sends a right click">Right click</button>
+      <div id="keys">
+        <button data-mod="8">⌘</button><button data-mod="4">⌥</button><button data-mod="2">⌃</button><button data-mod="1">⇧</button>
+        <button data-key="Escape">Esc</button><button data-key="Tab">Tab</button><button data-key="Enter">Return</button>
+        <button data-key="ArrowLeft">←</button><button data-key="ArrowUp">↑</button><button data-key="ArrowDown">↓</button><button data-key="ArrowRight">→</button>
+      </div>
+      <button id="textButton">Keyboard</button>
+    </footer>
+    <div id="textPanel" class="hidden"><textarea id="text" rows="1" placeholder="Type text to send"></textarea><button id="sendText">Send</button><button id="closeText">Close</button></div>
+  </section>
+  <script>
+    const $ = id => document.getElementById(id);
+    let display = 0, rightClick = false, modifiers = 0, movePending = false, lastPoint = null;
+    async function api(path, options = {}) {
+      options.headers = {...options.headers, 'X-RustDesk-LAN': '1'};
+      const response = await fetch(path, options);
+      if (!response.ok) throw new Error(await response.text() || `HTTP ${response.status}`);
+      return response;
+    }
+    function showLogin(message = '') { $('login').classList.remove('hidden'); $('app').classList.add('hidden'); $('error').textContent = message; }
+    async function load() {
+      try {
+        const response = await api('/api/displays');
+        const data = await response.json();
+        if (!data.displays.length) throw new Error('No active displays were found.');
+        $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+        $('controls').classList.toggle('hidden', data.viewOnly);
+        if (!data.screenRecording) $('status').textContent = 'Grant Screen Recording permission';
+        else if (!data.viewOnly && !data.accessibility) $('status').textContent = 'View only — grant Accessibility permission';
+        $('displays').replaceChildren(...data.displays.map(item => {
+          const button = document.createElement('button');
+          button.textContent = `${item.label} · ${item.width}×${item.height}`;
+          button.onclick = () => selectDisplay(item.index, button);
+          if (item.index === display) button.classList.add('active');
+          return button;
+        }));
+        selectDisplay(display, $('displays').children[display]);
+      } catch (error) { showLogin(error.message.includes('Authentication') ? '' : error.message); }
+    }
+    function selectDisplay(index, button) {
+      display = index;
+      [...$('displays').children].forEach(b => b.classList.remove('active'));
+      button?.classList.add('active');
+      $('screen').src = `/stream.mjpg?display=${index}&t=${Date.now()}`;
+    }
+    $('loginForm').onsubmit = async event => {
+      event.preventDefault(); $('error').textContent = '';
+      try { await api('/api/login', {method: 'POST', body: $('token').value}); $('token').value = ''; await load(); }
+      catch (error) { $('error').textContent = error.message; }
+    };
+    function point(event) {
+      const rect = $('screen').getBoundingClientRect();
+      return {x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)), y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))};
+    }
+    function sendInput(values) { return api('/api/input', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams(values)}).catch(error => $('status').textContent = error.message); }
+    $('screen').onpointerdown = event => {
+      event.preventDefault(); $('screen').setPointerCapture(event.pointerId); const p = point(event);
+      if (rightClick) { sendInput({kind: 'rightclick', display, ...p}); rightClick = false; $('rightClick').classList.remove('active'); }
+      else sendInput({kind: 'down', display, ...p});
+    };
+    $('screen').onpointermove = event => {
+      if (!(event.buttons & 1)) return; lastPoint = point(event);
+      if (!movePending) { movePending = true; requestAnimationFrame(() => { movePending = false; if (lastPoint) sendInput({kind: 'move', display, ...lastPoint}); }); }
+    };
+    $('screen').onpointerup = event => { event.preventDefault(); sendInput({kind: 'up', display, ...point(event)}); };
+    $('screen').onpointercancel = event => sendInput({kind: 'up', display, ...point(event)});
+    $('screen').onwheel = event => { event.preventDefault(); sendInput({kind: 'scroll', dy: Math.round(event.deltaY)}); };
+    $('rightClick').onclick = () => { rightClick = !rightClick; $('rightClick').classList.toggle('active', rightClick); };
+    document.querySelectorAll('[data-mod]').forEach(button => button.onclick = () => { const bit = Number(button.dataset.mod); modifiers ^= bit; button.classList.toggle('active', !!(modifiers & bit)); });
+    document.querySelectorAll('[data-key]').forEach(button => button.onclick = () => sendInput({kind: 'key', key: button.dataset.key, modifiers}));
+    $('textButton').onclick = () => { $('textPanel').classList.remove('hidden'); $('text').focus(); };
+    $('closeText').onclick = () => $('textPanel').classList.add('hidden');
+    $('sendText').onclick = () => { if ($('text').value) sendInput({kind: 'text', text: $('text').value}); $('text').value = ''; };
+    $('screen').onerror = () => $('status').textContent = 'Stream unavailable — check Screen Recording permission';
+    $('screen').onload = () => { if (!$('status').textContent.includes('permission')) $('status').textContent = 'LAN only'; };
+    load();
+  </script>
+</body>
+</html>

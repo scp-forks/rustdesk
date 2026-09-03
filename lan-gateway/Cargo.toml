@@ -1,0 +1,17 @@
+[package]
+name = "rustdesk-lan"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+core-foundation = "0.9.4"
+core-graphics = { version = "0.23.2", features = ["highsierra"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
+
+[profile.release]
+lto = "thin"
+strip = true
