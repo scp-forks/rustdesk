@@ -40,6 +40,7 @@ extern "C" {
     fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGRequestScreenCaptureAccess() -> bool;
+    fn rustdesk_lan_run_menu_controller() -> i32;
 }
 
 #[derive(Clone)]
@@ -85,6 +86,14 @@ struct Request {
 }
 
 fn main() {
+    if env::args_os().len() == 1 {
+        let result = unsafe { rustdesk_lan_run_menu_controller() };
+        if result != 0 {
+            eprintln!("rustdesk-lan: menu-bar controller exited with status {result}");
+            std::process::exit(result);
+        }
+        return;
+    }
     if let Err(error) = run() {
         eprintln!("rustdesk-lan: {error}");
         std::process::exit(1);
@@ -93,7 +102,6 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let config = parse_config()?;
-    request_permissions();
     let listener =
         TcpListener::bind(config.bind).map_err(|e| format!("cannot bind {}: {e}", config.bind))?;
     let state = Arc::new(AppState {
@@ -138,6 +146,21 @@ fn run() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[no_mangle]
+extern "C" fn rustdesk_lan_request_permissions() {
+    request_permissions();
+}
+
+#[no_mangle]
+extern "C" fn rustdesk_lan_screen_recording_allowed() -> bool {
+    unsafe { CGPreflightScreenCaptureAccess() }
+}
+
+#[no_mangle]
+extern "C" fn rustdesk_lan_accessibility_allowed() -> bool {
+    unsafe { AXIsProcessTrusted() }
 }
 
 fn request_permissions() {

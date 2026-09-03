@@ -5,17 +5,28 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APP_DIR="$HOME/Applications/RustDesk LAN.app"
 CONTENTS="$APP_DIR/Contents"
 SUPPORT="$HOME/Library/Application Support/RustDesk LAN"
-PLIST="$HOME/Library/LaunchAgents/com.scpforks.rustdesk.lan.plist"
 BIND_ADDRESS="${RUSTDESK_LAN_BIND:-192.168.1.224:6080}"
+SIGNING_IDENTITY="${RUSTDESK_LAN_SIGNING_IDENTITY:-RustDesk LAN Local Code Signing}"
+KEYCHAIN="${RUSTDESK_LAN_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
 
 case "$BIND_ADDRESS" in
   127.*|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;;
   *) echo "Refusing non-private RUSTDESK_LAN_BIND: $BIND_ADDRESS" >&2; exit 1 ;;
 esac
 
+if ! security find-identity -v -p codesigning "$KEYCHAIN" | grep -Fq "\"$SIGNING_IDENTITY\""; then
+  echo "Missing stable code-signing identity: $SIGNING_IDENTITY" >&2
+  echo "Run $ROOT/lan-gateway/scripts/setup-local-signing.sh once, then reinstall." >&2
+  exit 1
+fi
+
 cargo build --locked --release --manifest-path "$ROOT/lan-gateway/Cargo.toml"
-mkdir -p "$CONTENTS/MacOS" "$SUPPORT" "$(dirname "$PLIST")"
+mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources" "$SUPPORT"
 install -m 0755 "$ROOT/lan-gateway/target/release/rustdesk-lan" "$CONTENTS/MacOS/rustdesk-lan"
+/bin/rm -f "$CONTENTS/MacOS/rustdesk-lan-menu"
+install -m 0755 "$ROOT/lan-gateway/scripts/start-macos.sh" "$CONTENTS/Resources/start-macos.sh"
+install -m 0755 "$ROOT/lan-gateway/scripts/stop-macos.sh" "$CONTENTS/Resources/stop-macos.sh"
+install -m 0755 "$ROOT/lan-gateway/scripts/status-macos.sh" "$CONTENTS/Resources/status-macos.sh"
 if [[ ! -f "$SUPPORT/access-token" ]]; then
   /usr/bin/openssl rand -hex 24 > "$SUPPORT/access-token"
   chmod 0600 "$SUPPORT/access-token"
@@ -29,37 +40,23 @@ fi
 /usr/libexec/PlistBuddy -c 'Add :CFBundlePackageType string APPL' "$CONTENTS/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add :CFBundleShortVersionString string 0.1.0' "$CONTENTS/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add :LSUIElement bool true' "$CONTENTS/Info.plist"
-/usr/bin/codesign --force --sign - --identifier com.scpforks.rustdesk.lan "$APP_DIR"
+/usr/bin/codesign --force --keychain "$KEYCHAIN" --sign "$SIGNING_IDENTITY" --timestamp=none \
+  --identifier com.scpforks.rustdesk.lan "$APP_DIR"
+/usr/bin/codesign --verify --strict --verbose=2 "$APP_DIR"
 
-/usr/libexec/PlistBuddy -c 'Clear dict' "$PLIST" 2>/dev/null || true
-/usr/libexec/PlistBuddy -c 'Add :Label string com.scpforks.rustdesk.lan' "$PLIST"
-/usr/libexec/PlistBuddy -c 'Add :ProgramArguments array' "$PLIST"
-/usr/libexec/PlistBuddy -c "Add :ProgramArguments:0 string $CONTENTS/MacOS/rustdesk-lan" "$PLIST"
-/usr/libexec/PlistBuddy -c 'Add :ProgramArguments:1 string --bind' "$PLIST"
-/usr/libexec/PlistBuddy -c "Add :ProgramArguments:2 string $BIND_ADDRESS" "$PLIST"
-/usr/libexec/PlistBuddy -c 'Add :ProgramArguments:3 string --token-file' "$PLIST"
-/usr/libexec/PlistBuddy -c "Add :ProgramArguments:4 string $SUPPORT/access-token" "$PLIST"
-/usr/libexec/PlistBuddy -c 'Add :RunAtLoad bool true' "$PLIST"
-/usr/libexec/PlistBuddy -c 'Add :KeepAlive bool true' "$PLIST"
-/usr/libexec/PlistBuddy -c "Add :StandardOutPath string $SUPPORT/stdout.log" "$PLIST"
-/usr/libexec/PlistBuddy -c "Add :StandardErrorPath string $SUPPORT/stderr.log" "$PLIST"
-
-/bin/launchctl bootout "gui/$(id -u)/com.scpforks.rustdesk.lan" 2>/dev/null || true
-loaded=false
-for _attempt in 1 2 3; do
-  if /bin/launchctl bootstrap "gui/$(id -u)" "$PLIST"; then
-    loaded=true
-    break
-  fi
-  sleep 1
-done
-if [[ "$loaded" != true ]]; then
-  echo "Could not load $PLIST after three attempts." >&2
+designated_requirement="$(/usr/bin/codesign --display --requirements - "$APP_DIR" 2>&1)"
+if [[ "$designated_requirement" == *"cdhash"* ]]; then
+  echo "Refusing an ad-hoc, build-specific code signature." >&2
   exit 1
 fi
-/bin/launchctl kickstart -k "gui/$(id -u)/com.scpforks.rustdesk.lan"
+if [[ "$designated_requirement" != *'identifier "com.scpforks.rustdesk.lan"'* ]]; then
+  echo "Installed app has an unexpected designated requirement." >&2
+  exit 1
+fi
+
+"$ROOT/lan-gateway/scripts/install-raycast.sh"
 
 echo "Installed RustDesk LAN at $APP_DIR"
-echo "Open http://$BIND_ADDRESS"
 echo "Access token: $(<"$SUPPORT/access-token")"
-echo "Grant Screen Recording and Accessibility to RustDesk LAN in System Settings > Privacy & Security."
+echo "It is stopped and will not launch automatically."
+echo "Start it from Raycast or with: $CONTENTS/Resources/start-macos.sh"

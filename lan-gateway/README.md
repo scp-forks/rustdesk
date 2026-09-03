@@ -6,27 +6,46 @@ The binary has no outbound socket code and does not link RustDesk rendezvous, re
 
 ## Install on this Mac
 
+Create the private local signing identity once, then build and install:
+
 ```sh
+./lan-gateway/scripts/setup-local-signing.sh
 ./lan-gateway/scripts/install-macos.sh
 ```
 
-The default URL is `http://192.168.1.224:6080`. Override it when the Mac's address changes:
+The signing identity remains in the login keychain and gives every rebuild the same macOS code identity. Keep the app at `~/Applications/RustDesk LAN.app`, keep the bundle identifier `com.scpforks.rustdesk.lan`, and keep signing with `RustDesk LAN Local Code Signing`. Screen Recording and Accessibility approvals then carry forward across rebuilds. The installer refuses to use an ad-hoc signature or to build without the stable identity.
+
+Installation does not start the gateway and does not create a LaunchAgent, Login Item, Background Item, or other automatic-start configuration. It installs **Start RustDesk LAN**, **Stop RustDesk LAN**, and **RustDesk LAN Status** into the existing `~/raycast-scripts` directory.
+
+The fourth Raycast result, **RustDesk LAN** with type **Application**, launches the menu-bar controller and starts the gateway. The menu-bar icon provides live status, Start Gateway, Stop Gateway, Copy URL, Copy Access Token, and Quit RustDesk LAN. Stop halts screen access but keeps the explicitly launched controller available; Quit stops the gateway and removes the menu icon. Starting through the Raycast script also ensures the menu icon is present.
+
+Use those controls or run the sealed scripts directly:
 
 ```sh
-RUSTDESK_LAN_BIND=192.168.1.50:6080 ./lan-gateway/scripts/install-macos.sh
+~/Applications/RustDesk\ LAN.app/Contents/Resources/start-macos.sh
+~/Applications/RustDesk\ LAN.app/Contents/Resources/stop-macos.sh
 ```
 
-Grant the installed **RustDesk LAN** app both Screen Recording and Accessibility permission under **System Settings → Privacy & Security**, then restart it with:
+While running, the default URL is `http://192.168.1.224:6080`. Override it when the Mac's address changes:
 
 ```sh
-launchctl kickstart -k gui/$(id -u)/com.scpforks.rustdesk.lan
+RUSTDESK_LAN_BIND=192.168.1.50:6080 ./lan-gateway/scripts/start-macos.sh
 ```
+
+On the first manual start, open the RustDesk LAN menu-bar icon and deliberately choose **Request macOS Permissions…**. Startup never opens System Settings or requests a permission by itself. Grant the installed **RustDesk LAN** app both Screen Recording and Accessibility permission, then choose **Quit RustDesk LAN** and launch it once more.
+
+```sh
+./lan-gateway/scripts/stop-macos.sh
+./lan-gateway/scripts/start-macos.sh
+```
+
+Grant permissions only after the stable identity is installed. The menu reports Screen and Control permission independently. Rebuilding and reinstalling should not prompt again. Rotating or deleting the signing identity, changing the bundle identifier, or moving to a different app path may require approval again.
 
 The installer prints the generated access token. It remains in `~/Library/Application Support/RustDesk LAN/access-token` with mode `0600`.
 
 ## WireGuard later
 
-Bind to the Mac's WireGuard address and reinstall, for example `RUSTDESK_LAN_BIND=10.8.0.2:6080 ./lan-gateway/scripts/install-macos.sh`. Keep the port closed on the public interface. HTTP traffic inside WireGuard is encrypted by the tunnel.
+Bind to the Mac's WireGuard address when starting, for example `RUSTDESK_LAN_BIND=10.8.0.2:6080 ./lan-gateway/scripts/start-macos.sh`. Keep the port closed on the public interface. HTTP traffic inside WireGuard is encrypted by the tunnel.
 
 ## Security and limitations
 
@@ -42,6 +61,9 @@ Keep this work on `feature/internal-lan-appliance`. Merge upstream RustDesk into
 ```sh
 ./lan-gateway/scripts/verify-private-build.sh
 ./lan-gateway/scripts/install-macos.sh
+./lan-gateway/scripts/audit-macos-install.sh
 ```
 
 Because this directory is its own Cargo workspace and existing RustDesk source is untouched, upstream merges should normally require no gateway conflict resolution.
+
+See [OPERATIONS.md](OPERATIONS.md) for the complete update, signing, Raycast, audit, backup, and recovery runbook.
