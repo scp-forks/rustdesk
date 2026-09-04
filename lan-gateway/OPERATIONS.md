@@ -59,7 +59,7 @@ Raycast provides one result:
 
 - **RustDesk LAN** (Application) — launches the menu-bar controller and starts the gateway.
 
-Launching the Application displays the custom three-display LAN icon in the menu bar. Its menu provides live status, Start Gateway, Stop Gateway, Copy URL, Copy Access Token, and Quit RustDesk LAN. **Stop Gateway** halts capture and network listening but keeps the controller open. **Quit RustDesk LAN** stops the gateway, exits the controller, and removes the icon. The controller exists only after an explicit launch and is never registered to start at login.
+Launching the Application displays the custom three-display LAN icon in the menu bar. Its menu provides live status, Start Gateway, Stop Gateway, Copy URL, Copy Access Token, Regenerate Access Token, and Quit RustDesk LAN. **Stop Gateway** halts capture and network listening but keeps the controller open. **Quit RustDesk LAN** stops the gateway, exits the controller, and removes the icon. The controller exists only after an explicit launch and is never registered to start at login.
 
 The equivalent direct commands are:
 
@@ -77,7 +77,11 @@ The default URL is `http://192.168.1.224:6080`. The access token is stored with 
 
 On iPad Safari, the full selected desktop is letterboxed inside the available dynamic viewport; it should not extend beneath Safari's controls. Tap the corner-expand icon at the upper right for immersive view. This hides the RustDesk LAN header and input tray, removes viewer padding, and requests native browser fullscreen where Safari supports it. A translucent corner-collapse icon remains available to restore the controls.
 
+Every new or resumed browser session defaults to **Mode: View**. In that mode, the browser does not send host input and the server rejects input for that browser. Pinch with two fingers to zoom up to 4× and drag with one finger to pan while zoomed. Choose **Mode: Control** deliberately to enable the remaining input buttons and interaction with the Mac. Backgrounding Safari revokes Control mode, retires its suspended MJPEG connection, and returning performs an authenticated refresh with a new stream generation.
+
 Each display selection carries a per-browser generation number. A newer selection invalidates its older MJPEG response on the server, so rapid switching cannot consume the two-stream safety limit. The client retries a transiently interrupted current stream without claiming that Screen Recording permission was lost.
+
+The token remains unchanged across stop/start, Quit, and rebuilds. To replace it, choose **Regenerate Access Token…** from the menu-bar icon and confirm. The replacement is written with mode `0600`, the gateway restarts only if it was running, all old browser cookies become invalid, and the new token is copied to the clipboard.
 
 To bind a changed private address for one launch:
 

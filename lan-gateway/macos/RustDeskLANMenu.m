@@ -105,6 +105,13 @@ extern bool rustdesk_lan_accessibility_allowed(void);
     copyTokenItem.target = self;
     [menu addItem:copyTokenItem];
 
+    NSMenuItem *regenerateTokenItem =
+        [[NSMenuItem alloc] initWithTitle:@"Regenerate Access Token…"
+                                  action:@selector(regenerateToken:)
+                           keyEquivalent:@""];
+    regenerateTokenItem.target = self;
+    [menu addItem:regenerateTokenItem];
+
     [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit RustDesk LAN"
                                                       action:@selector(quitApplication:)
@@ -173,6 +180,37 @@ extern bool rustdesk_lan_accessibility_allowed(void);
     }
     [self copyToPasteboard:[token stringByTrimmingCharactersInSet:
                                       NSCharacterSet.whitespaceAndNewlineCharacterSet]];
+}
+
+- (void)regenerateToken:(id)sender {
+    (void)sender;
+    [NSApp activateIgnoringOtherApps:YES];
+    NSAlert *confirmation = [[NSAlert alloc] init];
+    confirmation.messageText = @"Regenerate the RustDesk LAN access token?";
+    confirmation.informativeText =
+        @"Existing browser sessions will be disconnected. The new persistent token will be copied to the clipboard.";
+    [confirmation addButtonWithTitle:@"Regenerate Token"];
+    [confirmation addButtonWithTitle:@"Cancel"];
+    if ([confirmation runModal] != NSAlertFirstButtonReturn) {
+        return;
+    }
+
+    if ([self runControl:@"regenerate-token-macos.sh"] != 0) {
+        NSAlert *failure = [[NSAlert alloc] init];
+        failure.messageText = @"The access token could not be regenerated.";
+        failure.informativeText =
+            @"The operation did not complete successfully. Use Copy Access Token to retrieve the token currently on disk, then check the RustDesk LAN logs.";
+        [failure runModal];
+        return;
+    }
+
+    [self copyToken:nil];
+    [self refreshStatus];
+    NSAlert *success = [[NSAlert alloc] init];
+    success.messageText = @"Access token regenerated";
+    success.informativeText =
+        @"The new token is saved for future launches and has been copied to the clipboard.";
+    [success runModal];
 }
 
 - (void)quitApplication:(id)sender {

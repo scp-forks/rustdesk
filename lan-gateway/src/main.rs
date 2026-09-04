@@ -17,7 +17,7 @@ use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::{CGPoint, CGRect, CGSize};
 use image::codecs::jpeg::JpegEncoder;
 use image::ExtendedColorType;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -32,6 +32,7 @@ use std::time::{Duration, Instant};
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_STREAMS: usize = 2;
+const MAX_CONTROL_CLIENTS: usize = 64;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
@@ -69,13 +70,15 @@ struct DisplayInfo {
 
 #[derive(Default)]
 struct InputState {
-    left_down: bool,
+    left_down_client: Option<String>,
+    last_point: Option<CGPoint>,
 }
 
 struct AppState {
     config: Config,
     streams: AtomicUsize,
     active_streams: Mutex<HashMap<String, u64>>,
+    control_clients: Mutex<HashSet<String>>,
     input: Mutex<InputState>,
 }
 
@@ -109,6 +112,7 @@ fn run() -> Result<(), String> {
         config: config.clone(),
         streams: AtomicUsize::new(0),
         active_streams: Mutex::new(HashMap::new()),
+        control_clients: Mutex::new(HashSet::new()),
         input: Mutex::new(InputState::default()),
     });
 
@@ -366,6 +370,40 @@ fn handle_connection(
             }
         }
     }
+    if request.method == "POST" && path == "/api/mode" {
+        let params = form_decode(&String::from_utf8_lossy(&request.body));
+        let client = match params.get("client") {
+            Some(client) if valid_stream_client(client) => client,
+            _ => return write_response(&mut stream, 400, "text/plain", b"Invalid client", &[]),
+        };
+        let enabled = match params.get("control").map(String::as_str) {
+            Some("1") => true,
+            Some("0") => false,
+            _ => {
+                return write_response(&mut stream, 400, "text/plain", b"Invalid control mode", &[])
+            }
+        };
+        if enabled && request.headers.get("x-rustdesk-lan").map(String::as_str) != Some("1") {
+            return write_response(&mut stream, 403, "text/plain", b"Forbidden", &[]);
+        }
+        if enabled && state.config.view_only {
+            return write_response(&mut stream, 403, "text/plain", b"View-only mode", &[]);
+        }
+        if enabled {
+            if !grant_client_control(&state, client)? {
+                return write_response(
+                    &mut stream,
+                    429,
+                    "text/plain",
+                    b"Too many control clients",
+                    &[],
+                );
+            }
+        } else {
+            revoke_client_control(&state, client)?;
+        }
+        return write_response(&mut stream, 204, "text/plain", b"", &[]);
+    }
     if request.method == "GET" && path == "/stream.mjpg" {
         let params = form_decode(query);
         let index = params
@@ -395,7 +433,14 @@ fn handle_connection(
             return write_response(&mut stream, 403, "text/plain", b"Forbidden", &[]);
         }
         let params = form_decode(&String::from_utf8_lossy(&request.body));
-        match handle_input(&params, &state) {
+        let client = match params.get("client") {
+            Some(client) if valid_stream_client(client) => client,
+            _ => return write_response(&mut stream, 400, "text/plain", b"Invalid client", &[]),
+        };
+        if !client_control_enabled(&state, client)? {
+            return write_response(&mut stream, 403, "text/plain", b"View mode", &[]);
+        }
+        match handle_input(&params, &state, client) {
             Ok(()) => return write_response(&mut stream, 204, "text/plain", b"", &[]),
             Err(error) => {
                 return write_response(&mut stream, 400, "text/plain", error.as_bytes(), &[])
@@ -618,21 +663,39 @@ struct StreamGuard {
 impl Drop for StreamGuard {
     fn drop(&mut self) {
         self.state.streams.fetch_sub(1, Ordering::AcqRel);
-        if let Err(error) = remove_stream_if_current(&self.state, &self.client, self.generation) {
-            eprintln!("{error}");
+        match remove_stream_if_current(&self.state, &self.client, self.generation) {
+            Ok(true) => {
+                let state = Arc::clone(&self.state);
+                let client = self.client.clone();
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(500));
+                    match stream_client_active(&state, &client) {
+                        Ok(false) => {
+                            if let Err(error) = revoke_client_control(&state, &client) {
+                                eprintln!("{error}");
+                            }
+                        }
+                        Ok(true) => {}
+                        Err(error) => eprintln!("{error}"),
+                    }
+                });
+            }
+            Ok(false) => {}
+            Err(error) => eprintln!("{error}"),
         }
     }
 }
 
-fn remove_stream_if_current(state: &AppState, client: &str, generation: u64) -> io::Result<()> {
+fn remove_stream_if_current(state: &AppState, client: &str, generation: u64) -> io::Result<bool> {
     let mut active = state
         .active_streams
         .lock()
         .map_err(|_| io::Error::other("active stream registry is unavailable"))?;
     if active.get(client) == Some(&generation) {
         active.remove(client);
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 fn stream_is_current(state: &AppState, client: &str, generation: u64) -> io::Result<bool> {
@@ -641,6 +704,14 @@ fn stream_is_current(state: &AppState, client: &str, generation: u64) -> io::Res
         .lock()
         .map_err(|_| io::Error::other("active stream registry is unavailable"))?;
     Ok(active.get(client) == Some(&generation))
+}
+
+fn stream_client_active(state: &AppState, client: &str) -> io::Result<bool> {
+    let active = state
+        .active_streams
+        .lock()
+        .map_err(|_| io::Error::other("active stream registry is unavailable"))?;
+    Ok(active.contains_key(client))
 }
 
 fn reserve_stream(
@@ -787,7 +858,11 @@ fn capture_jpeg(display: &DisplayInfo, max_width: u32, quality: u8) -> io::Resul
     Ok(jpeg)
 }
 
-fn handle_input(params: &HashMap<String, String>, state: &AppState) -> Result<(), String> {
+fn handle_input(
+    params: &HashMap<String, String>,
+    state: &AppState,
+    client: &str,
+) -> Result<(), String> {
     let kind = params
         .get("kind")
         .map(String::as_str)
@@ -802,18 +877,21 @@ fn handle_input(params: &HashMap<String, String>, state: &AppState) -> Result<()
                 display.y + y * display.height,
             );
             let mut input = state.input.lock().map_err(|_| "input state unavailable")?;
+            input.last_point = Some(point);
             if kind == "down" {
-                input.left_down = true;
+                input.left_down_client = Some(client.to_owned());
             }
             let event_type = match kind {
                 "down" => CGEventType::LeftMouseDown,
                 "up" => CGEventType::LeftMouseUp,
-                _ if input.left_down => CGEventType::LeftMouseDragged,
+                _ if input.left_down_client.as_deref() == Some(client) => {
+                    CGEventType::LeftMouseDragged
+                }
                 _ => CGEventType::MouseMoved,
             };
             post_mouse(event_type, point, CGMouseButton::Left)?;
-            if kind == "up" {
-                input.left_down = false;
+            if kind == "up" && input.left_down_client.as_deref() == Some(client) {
+                input.left_down_client = None;
             }
         }
         "rightclick" => {
@@ -876,6 +954,51 @@ fn handle_input(params: &HashMap<String, String>, state: &AppState) -> Result<()
         _ => return Err("unsupported input kind".to_owned()),
     }
     Ok(())
+}
+
+fn revoke_client_control(state: &AppState, client: &str) -> io::Result<()> {
+    state
+        .control_clients
+        .lock()
+        .map_err(|_| io::Error::other("control client registry is unavailable"))?
+        .remove(client);
+    let release_point = {
+        let mut input = state
+            .input
+            .lock()
+            .map_err(|_| io::Error::other("input state is unavailable"))?;
+        if input.left_down_client.as_deref() == Some(client) {
+            input.left_down_client = None;
+            input.last_point
+        } else {
+            None
+        }
+    };
+    if let Some(point) = release_point {
+        post_mouse(CGEventType::LeftMouseUp, point, CGMouseButton::Left)
+            .map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
+fn grant_client_control(state: &AppState, client: &str) -> io::Result<bool> {
+    let mut clients = state
+        .control_clients
+        .lock()
+        .map_err(|_| io::Error::other("control client registry is unavailable"))?;
+    if clients.len() >= MAX_CONTROL_CLIENTS && !clients.contains(client) {
+        return Ok(false);
+    }
+    clients.insert(client.to_owned());
+    Ok(true)
+}
+
+fn client_control_enabled(state: &AppState, client: &str) -> io::Result<bool> {
+    let clients = state
+        .control_clients
+        .lock()
+        .map_err(|_| io::Error::other("control client registry is unavailable"))?;
+    Ok(clients.contains(client))
 }
 
 fn selected_display(params: &HashMap<String, String>) -> Result<DisplayInfo, String> {
@@ -984,6 +1107,23 @@ fn percent_decode(value: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    fn test_state() -> Arc<AppState> {
+        Arc::new(AppState {
+            config: Config {
+                bind: "127.0.0.1:6080".parse().unwrap(),
+                token: Arc::from("test-token"),
+                max_width: 1600,
+                fps: 6,
+                jpeg_quality: 68,
+                view_only: false,
+            },
+            streams: AtomicUsize::new(0),
+            active_streams: Mutex::new(HashMap::new()),
+            control_clients: Mutex::new(HashSet::new()),
+            input: Mutex::new(InputState::default()),
+        })
+    }
+
     #[test]
     fn private_addresses_only() {
         assert!(is_private("127.0.0.1".parse().unwrap()));
@@ -1015,19 +1155,7 @@ mod tests {
 
     #[test]
     fn superseded_stream_cannot_remove_its_replacement() {
-        let state = Arc::new(AppState {
-            config: Config {
-                bind: "127.0.0.1:6080".parse().unwrap(),
-                token: Arc::from("test-token"),
-                max_width: 1600,
-                fps: 6,
-                jpeg_quality: 68,
-                view_only: false,
-            },
-            streams: AtomicUsize::new(0),
-            active_streams: Mutex::new(HashMap::new()),
-            input: Mutex::new(InputState::default()),
-        });
+        let state = test_state();
         let first = reserve_stream(&state, "browser-1".to_owned(), 1)
             .unwrap()
             .unwrap();
@@ -1042,5 +1170,15 @@ mod tests {
         drop(second);
         assert!(!stream_is_current(&state, "browser-1", 2).unwrap());
         assert_eq!(state.streams.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn browser_control_is_opt_in_and_revocable() {
+        let state = test_state();
+        assert!(!client_control_enabled(&state, "browser-1").unwrap());
+        assert!(grant_client_control(&state, "browser-1").unwrap());
+        assert!(client_control_enabled(&state, "browser-1").unwrap());
+        revoke_client_control(&state, "browser-1").unwrap();
+        assert!(!client_control_enabled(&state, "browser-1").unwrap());
     }
 }

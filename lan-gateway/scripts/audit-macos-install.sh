@@ -47,6 +47,10 @@ if [[ ! -f "$APP_DIR/Contents/Resources/RustDeskLAN.icns" ]]; then
   echo "FAIL: installed application icon is missing." >&2
   exit 1
 fi
+if [[ ! -x "$APP_DIR/Contents/Resources/regenerate-token-macos.sh" ]]; then
+  echo "FAIL: access-token regeneration control is missing." >&2
+  exit 1
+fi
 
 echo "$designated_requirement"
 echo "PASS: stable signature, single Raycast application, custom icon, and no automatic-start item."

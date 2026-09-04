@@ -17,7 +17,7 @@ The signing identity remains in the login keychain and gives every rebuild the s
 
 Installation does not start the gateway and does not create a LaunchAgent, Login Item, Background Item, or other automatic-start configuration. Raycast shows one **RustDesk LAN** Application result with the custom three-display LAN icon. Earlier Start, Stop, and Status Script Commands are removed during installation because their controls are available from the menu-bar app.
 
-The **RustDesk LAN** Application launches the menu-bar controller and starts the gateway. The menu-bar icon provides live status, Start Gateway, Stop Gateway, Copy URL, Copy Access Token, and Quit RustDesk LAN. Stop halts screen access but keeps the explicitly launched controller available; Quit stops the gateway and removes the menu icon.
+The **RustDesk LAN** Application launches the menu-bar controller and starts the gateway. The menu-bar icon provides live status, Start Gateway, Stop Gateway, Copy URL, Copy Access Token, Regenerate Access Token, and Quit RustDesk LAN. Stop halts screen access but keeps the explicitly launched controller available; Quit stops the gateway and removes the menu icon.
 
 Use those controls or run the sealed scripts directly:
 
@@ -41,7 +41,7 @@ On the first manual start, open the RustDesk LAN menu-bar icon and deliberately 
 
 Grant permissions only after the stable identity is installed. The menu reports Screen and Control permission independently. Rebuilding and reinstalling should not prompt again. Rotating or deleting the signing identity, changing the bundle identifier, or moving to a different app path may require approval again.
 
-The installer prints the generated access token. It remains in `~/Library/Application Support/RustDesk LAN/access-token` with mode `0600`.
+The installer prints the generated access token. It remains in `~/Library/Application Support/RustDesk LAN/access-token` with mode `0600` across stop/start, application exits, and reinstalls. **Regenerate Access Token…** asks for confirmation, replaces it permanently, restarts the gateway if it was running, invalidates existing browser sessions, and copies the new token to the clipboard.
 
 ## WireGuard later
 
@@ -50,8 +50,8 @@ Bind to the Mac's WireGuard address when starting, for example `RUSTDESK_LAN_BIN
 ## Security and limitations
 
 - The current LAN transport is HTTP. Use it only on a trusted LAN or inside WireGuard; the access token is not protected from packet capture on a hostile LAN.
-- The UI supports display selection, direct pointer/touch control, drag, right click, wheel/trackpad scrolling, text entry, common navigation keys, and modifier-assisted shortcuts.
-- The Safari viewer uses the dynamic viewport and contains the entire selected display without cropping. Its upper-right immersive-view button hides both control bars, removes viewer padding, and remains translucently available to restore the controls. Display switches supersede that browser's previous MJPEG response, preventing abandoned Safari connections from exhausting the stream limit; transient capture failures reconnect automatically.
+- Each browser opens in **Mode: View**, which blocks input at both the browser and server. View mode supports two-finger pinch zoom and one-finger panning while zoomed. Deliberately choose **Mode: Control** to enable pointer/touch control, drag, right click, scrolling, text entry, navigation keys, and modifier-assisted shortcuts. Backgrounding Safari returns the session to View mode.
+- The Safari viewer uses the dynamic viewport and contains the entire selected display without cropping. Its upper-right immersive-view button hides both control bars, removes viewer padding, and remains translucently available to restore the controls. Display switches supersede that browser's previous MJPEG response, preventing abandoned Safari connections from exhausting the stream limit. Backgrounding retires the suspended connection; returning to Safari reauthenticates and creates a fresh stream automatically.
 - MJPEG favors auditability and Safari compatibility over bandwidth efficiency. Defaults are 1600 pixels wide, 6 FPS, JPEG quality 68. Higher settings are available through the command line.
 - Audio, clipboard, file transfer, and unattended access while no user is logged in are intentionally out of scope.
 

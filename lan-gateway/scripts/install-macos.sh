@@ -27,6 +27,7 @@ install -m 0755 "$ROOT/lan-gateway/target/release/rustdesk-lan" "$CONTENTS/MacOS
 install -m 0755 "$ROOT/lan-gateway/scripts/start-macos.sh" "$CONTENTS/Resources/start-macos.sh"
 install -m 0755 "$ROOT/lan-gateway/scripts/stop-macos.sh" "$CONTENTS/Resources/stop-macos.sh"
 install -m 0755 "$ROOT/lan-gateway/scripts/status-macos.sh" "$CONTENTS/Resources/status-macos.sh"
+install -m 0755 "$ROOT/lan-gateway/scripts/regenerate-token-macos.sh" "$CONTENTS/Resources/regenerate-token-macos.sh"
 "$ROOT/lan-gateway/scripts/build-macos-icon.sh" "$CONTENTS/Resources/RustDeskLAN.icns"
 if [[ ! -f "$SUPPORT/access-token" ]]; then
   /usr/bin/openssl rand -hex 24 > "$SUPPORT/access-token"

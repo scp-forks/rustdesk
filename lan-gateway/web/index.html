@@ -14,6 +14,7 @@
     button, input, textarea { font: inherit; }
     button { color: inherit; background: #17243a; border: 1px solid #334b6c; border-radius: 12px; padding: .72rem 1rem; }
     button:active, button.active { background: #24528a; }
+    button:disabled { opacity: .42; }
     .hidden { display: none !important; }
     #login { height: 100%; display: grid; place-items: center; padding: 24px; }
     .card { width: min(430px, 100%); padding: 28px; border: 1px solid #253653; border-radius: 20px; background: rgba(10, 18, 31, .92); box-shadow: 0 24px 80px #0009; }
@@ -27,9 +28,11 @@
     #displays { display: flex; gap: 8px; }
     .brand { font-weight: 700; white-space: nowrap; margin-right: 4px; }
     #status { margin-left: auto; color: #86d49b; font-size: .85rem; white-space: nowrap; }
-    main { width: 100%; height: 100%; min-width: 0; min-height: 0; display: grid; place-items: center; overflow: hidden; padding: 8px; }
-    #screen { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; touch-action: none; user-select: none; -webkit-user-drag: none; background: #000; border-radius: 6px; box-shadow: 0 10px 40px #000c; }
+    main { width: 100%; height: 100%; min-width: 0; min-height: 0; display: grid; place-items: center; overflow: hidden; padding: 8px; touch-action: none; }
+    #screen { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; touch-action: none; user-select: none; -webkit-user-drag: none; background: #000; border-radius: 6px; box-shadow: 0 10px 40px #000c; transform-origin: center; will-change: transform; }
     footer { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; padding: 10px max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); background: #09111ee8; border-top: 1px solid #253653; }
+    #modeButton { white-space: nowrap; color: #b9edc7; border-color: #47715a; }
+    #modeButton.control { color: #ffd2b0; background: #4b2b1c; border-color: #b66f42; }
     #immersiveButton { position: fixed; z-index: 10; top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); width: 42px; height: 42px; display: grid; place-items: center; padding: 0; color: #e9f4ff; background: rgba(9, 17, 30, .66); border-color: rgba(155, 199, 255, .55); box-shadow: 0 4px 18px #0008; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); opacity: .78; }
     #immersiveButton:active { opacity: 1; }
     #immersiveButton svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -61,10 +64,11 @@
   </section>
   <section id="app" class="hidden">
     <header><span class="brand">RustDesk LAN</span><nav id="displays"></nav><span id="status">LAN only</span></header>
-    <main><img id="screen" alt="Selected Mac display"></main>
+    <main id="viewer"><img id="screen" alt="Selected Mac display"></main>
     <footer id="controls">
-      <button id="rightClick" title="Next tap sends a right click">Right click</button>
+      <button id="modeButton" type="button" title="View mode blocks all input to the Mac" aria-pressed="false">Mode: View</button>
       <div id="keys">
+        <button id="rightClick" title="Next tap sends a right click">Right click</button>
         <button data-mod="8">⌘</button><button data-mod="4">⌥</button><button data-mod="2">⌃</button><button data-mod="1">⇧</button>
         <button data-key="Escape">Esc</button><button data-key="Tab">Tab</button><button data-key="Enter">Return</button>
         <button data-key="ArrowLeft">←</button><button data-key="ArrowUp">↑</button><button data-key="ArrowDown">↓</button><button data-key="ArrowRight">→</button>
@@ -81,23 +85,41 @@
     const $ = id => document.getElementById(id);
     const streamClient = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     let display = 0, rightClick = false, modifiers = 0, movePending = false, lastPoint = null;
-    let streamGeneration = 0, retryTimer = null;
+    let controlEnabled = false, controlAvailable = false, serverViewOnly = false, screenRecordingAllowed = false;
+    let viewScale = 1, viewX = 0, viewY = 0, viewGesture = null;
+    const viewPointers = new Map();
+    let streamGeneration = 0, loadGeneration = 0, retryTimer = null, resumeTimer = null;
     async function api(path, options = {}) {
       options.headers = {...options.headers, 'X-RustDesk-LAN': '1'};
       const response = await fetch(path, options);
-      if (!response.ok) throw new Error(await response.text() || `HTTP ${response.status}`);
+      if (!response.ok) {
+        const error = new Error(await response.text() || `HTTP ${response.status}`);
+        error.status = response.status;
+        throw error;
+      }
       return response;
     }
-    function showLogin(message = '') { $('login').classList.remove('hidden'); $('app').classList.add('hidden'); $('error').textContent = message; }
+    function showLogin(message = '') { retireStream(); $('login').classList.remove('hidden'); $('app').classList.add('hidden'); $('error').textContent = message; }
+    function setReadyStatus() {
+      if (!screenRecordingAllowed) $('status').textContent = 'Grant Screen Recording permission';
+      else if (!serverViewOnly && !controlAvailable) $('status').textContent = 'Control unavailable — grant Accessibility permission';
+      else $('status').textContent = controlEnabled ? 'Control mode · LAN only' : 'View mode · LAN only';
+    }
     async function load() {
+      const generation = ++loadGeneration;
       try {
-        const response = await api('/api/displays');
+        const response = await api(`/api/displays?client=${encodeURIComponent(streamClient)}`);
         const data = await response.json();
+        if (generation !== loadGeneration) return;
         if (!data.displays.length) throw new Error('No active displays were found.');
+        serverViewOnly = data.viewOnly;
+        screenRecordingAllowed = data.screenRecording;
+        controlAvailable = !data.viewOnly && data.accessibility;
+        await setControlMode(false);
+        if (generation !== loadGeneration) return;
         $('login').classList.add('hidden'); $('app').classList.remove('hidden');
         $('controls').classList.toggle('hidden', data.viewOnly);
-        if (!data.screenRecording) $('status').textContent = 'Grant Screen Recording permission';
-        else if (!data.viewOnly && !data.accessibility) $('status').textContent = 'View only — grant Accessibility permission';
+        if (display >= data.displays.length) display = 0;
         $('displays').replaceChildren(...data.displays.map(item => {
           const button = document.createElement('button');
           button.textContent = `${item.label} · ${item.width}×${item.height}`;
@@ -105,16 +127,27 @@
           if (item.index === display) button.classList.add('active');
           return button;
         }));
+        setReadyStatus();
         selectDisplay(display, $('displays').children[display]);
-      } catch (error) { showLogin(error.message.includes('Authentication') ? '' : error.message); }
+      } catch (error) {
+        if (generation !== loadGeneration) return;
+        if (error.status === 401) showLogin('');
+        else if (!$('app').classList.contains('hidden')) {
+          $('status').textContent = 'Connection interrupted — retrying…';
+          clearTimeout(retryTimer);
+          retryTimer = setTimeout(load, 1000);
+        } else showLogin(error.message);
+      }
     }
     function selectDisplay(index, button) {
       display = index;
+      resetView();
       [...$('displays').children].forEach(b => b.classList.remove('active'));
       button?.classList.add('active');
       startStream(index);
     }
     function startStream(index) {
+      if (document.visibilityState === 'hidden' || $('app').classList.contains('hidden')) return;
       clearTimeout(retryTimer);
       const generation = ++streamGeneration;
       const previous = $('screen');
@@ -124,17 +157,24 @@
       image.alt = 'Selected Mac display';
       bindScreenInput(image);
       image.onerror = () => {
-        if (generation !== streamGeneration) return;
+        if (generation !== streamGeneration || document.visibilityState === 'hidden') return;
         if (!$('status').textContent.includes('permission')) $('status').textContent = 'Stream interrupted — retrying…';
-        retryTimer = setTimeout(() => { if (generation === streamGeneration) startStream(display); }, 600);
+        retryTimer = setTimeout(() => { if (generation === streamGeneration) load(); }, 600);
       };
       image.onload = () => {
-        if (generation === streamGeneration && !$('status').textContent.includes('permission')) $('status').textContent = 'LAN only';
+        if (generation === streamGeneration) { clampView(); applyViewTransform(); setReadyStatus(); }
       };
       previous.replaceWith(image);
+      applyViewTransform();
       requestAnimationFrame(() => {
         if (generation === streamGeneration) image.src = `/stream.mjpg?display=${index}&client=${encodeURIComponent(streamClient)}&generation=${generation}`;
       });
+    }
+    function retireStream() {
+      clearTimeout(retryTimer);
+      clearTimeout(resumeTimer);
+      ++streamGeneration;
+      $('screen').removeAttribute('src');
     }
     $('loginForm').onsubmit = async event => {
       event.preventDefault(); $('error').textContent = '';
@@ -145,21 +185,129 @@
       const rect = event.currentTarget.getBoundingClientRect();
       return {x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)), y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))};
     }
-    function sendInput(values) { return api('/api/input', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams(values)}).catch(error => $('status').textContent = error.message); }
+    function sendInput(values) {
+      if (!controlEnabled) return Promise.resolve();
+      return api('/api/input', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams({...values, client: streamClient})}).catch(error => $('status').textContent = error.message);
+    }
+    function applyViewTransform() {
+      $('screen').style.transform = `translate3d(${viewX}px, ${viewY}px, 0) scale(${viewScale})`;
+    }
+    function clampView() {
+      const image = $('screen');
+      const maxX = Math.max(0, (image.offsetWidth * viewScale - $('viewer').clientWidth) / 2);
+      const maxY = Math.max(0, (image.offsetHeight * viewScale - $('viewer').clientHeight) / 2);
+      viewX = Math.max(-maxX, Math.min(maxX, viewX));
+      viewY = Math.max(-maxY, Math.min(maxY, viewY));
+    }
+    function resetView() {
+      viewScale = 1; viewX = 0; viewY = 0; viewGesture = null; viewPointers.clear();
+      applyViewTransform();
+    }
+    function beginViewGesture() {
+      const points = [...viewPointers.values()];
+      if (points.length >= 2) {
+        const a = points[0], b = points[1];
+        const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
+        const rect = $('viewer').getBoundingClientRect();
+        viewGesture = {kind: 'pinch', distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), scale: viewScale,
+          anchorX: (midX - (rect.left + rect.width / 2) - viewX) / viewScale,
+          anchorY: (midY - (rect.top + rect.height / 2) - viewY) / viewScale};
+      } else if (points.length === 1) {
+        viewGesture = {kind: 'pan', x: points[0].x, y: points[0].y, viewX, viewY};
+      } else viewGesture = null;
+    }
+    function updateViewGesture() {
+      const points = [...viewPointers.values()];
+      if (points.length >= 2) {
+        if (viewGesture?.kind !== 'pinch') beginViewGesture();
+        const a = points[0], b = points[1];
+        const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
+        const rect = $('viewer').getBoundingClientRect();
+        viewScale = Math.max(1, Math.min(4, viewGesture.scale * Math.hypot(a.x - b.x, a.y - b.y) / viewGesture.distance));
+        viewX = midX - (rect.left + rect.width / 2) - viewGesture.anchorX * viewScale;
+        viewY = midY - (rect.top + rect.height / 2) - viewGesture.anchorY * viewScale;
+      } else if (points.length === 1) {
+        if (viewGesture?.kind !== 'pan') beginViewGesture();
+        viewX = viewGesture.viewX + points[0].x - viewGesture.x;
+        viewY = viewGesture.viewY + points[0].y - viewGesture.y;
+      }
+      clampView(); applyViewTransform();
+    }
+    function zoomViewAt(clientX, clientY, nextScale) {
+      const rect = $('viewer').getBoundingClientRect();
+      const anchorX = (clientX - (rect.left + rect.width / 2) - viewX) / viewScale;
+      const anchorY = (clientY - (rect.top + rect.height / 2) - viewY) / viewScale;
+      viewScale = Math.max(1, Math.min(4, nextScale));
+      viewX = clientX - (rect.left + rect.width / 2) - anchorX * viewScale;
+      viewY = clientY - (rect.top + rect.height / 2) - anchorY * viewScale;
+      clampView(); applyViewTransform();
+    }
     function bindScreenInput(image) {
       image.onpointerdown = event => {
-        event.preventDefault(); image.setPointerCapture(event.pointerId); const p = point(event);
+        event.preventDefault(); image.setPointerCapture(event.pointerId);
+        if (!controlEnabled) {
+          viewPointers.set(event.pointerId, {x: event.clientX, y: event.clientY});
+          beginViewGesture();
+          return;
+        }
+        const p = point(event);
         if (rightClick) { sendInput({kind: 'rightclick', display, ...p}); rightClick = false; $('rightClick').classList.remove('active'); }
         else sendInput({kind: 'down', display, ...p});
       };
       image.onpointermove = event => {
+        if (!controlEnabled) {
+          if (viewPointers.has(event.pointerId)) { event.preventDefault(); viewPointers.set(event.pointerId, {x: event.clientX, y: event.clientY}); updateViewGesture(); }
+          return;
+        }
         if (!(event.buttons & 1)) return; lastPoint = point(event);
         if (!movePending) { movePending = true; requestAnimationFrame(() => { movePending = false; if (lastPoint) sendInput({kind: 'move', display, ...lastPoint}); }); }
       };
-      image.onpointerup = event => { event.preventDefault(); sendInput({kind: 'up', display, ...point(event)}); };
-      image.onpointercancel = event => sendInput({kind: 'up', display, ...point(event)});
-      image.onwheel = event => { event.preventDefault(); sendInput({kind: 'scroll', dy: Math.round(event.deltaY)}); };
+      image.onpointerup = event => {
+        event.preventDefault();
+        if (!controlEnabled) { viewPointers.delete(event.pointerId); beginViewGesture(); }
+        else sendInput({kind: 'up', display, ...point(event)});
+      };
+      image.onpointercancel = event => {
+        if (!controlEnabled) { viewPointers.delete(event.pointerId); beginViewGesture(); }
+        else sendInput({kind: 'up', display, ...point(event)});
+      };
+      image.onwheel = event => {
+        event.preventDefault();
+        if (!controlEnabled) zoomViewAt(event.clientX, event.clientY, viewScale * Math.exp(-event.deltaY * .002));
+        else sendInput({kind: 'scroll', dy: Math.round(event.deltaY)});
+      };
     }
+    function postControlMode(enabled, keepalive = false) {
+      return api('/api/mode', {method: 'POST', keepalive, headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams({client: streamClient, control: enabled ? '1' : '0'})});
+    }
+    function relinquishControl() {
+      const body = new URLSearchParams({client: streamClient, control: '0'});
+      if (!navigator.sendBeacon?.('/api/mode', body)) postControlMode(false, true).catch(() => {});
+    }
+    function updateControlUI() {
+      $('modeButton').textContent = controlEnabled ? 'Mode: Control' : 'Mode: View';
+      $('modeButton').classList.toggle('control', controlEnabled);
+      $('modeButton').setAttribute('aria-pressed', controlEnabled ? 'true' : 'false');
+      $('modeButton').disabled = !controlAvailable && !controlEnabled;
+      document.querySelectorAll('#controls button:not(#modeButton)').forEach(button => button.disabled = !controlEnabled);
+      if (!controlEnabled) {
+        rightClick = false; modifiers = 0; $('rightClick').classList.remove('active');
+        document.querySelectorAll('[data-mod]').forEach(button => button.classList.remove('active'));
+        $('textPanel').classList.add('hidden');
+      }
+    }
+    async function setControlMode(enabled) {
+      if (enabled && !controlAvailable) return;
+      if (!enabled) { controlEnabled = false; updateControlUI(); resetView(); }
+      await postControlMode(enabled);
+      if (enabled) { controlEnabled = true; resetView(); updateControlUI(); }
+      setReadyStatus();
+    }
+    $('modeButton').onclick = async () => {
+      $('modeButton').disabled = true;
+      try { await setControlMode(!controlEnabled); }
+      catch (error) { $('status').textContent = error.message; updateControlUI(); }
+    };
     $('rightClick').onclick = () => { rightClick = !rightClick; $('rightClick').classList.toggle('active', rightClick); };
     document.querySelectorAll('[data-mod]').forEach(button => button.onclick = () => { const bit = Number(button.dataset.mod); modifiers ^= bit; button.classList.toggle('active', !!(modifiers & bit)); });
     document.querySelectorAll('[data-key]').forEach(button => button.onclick = () => sendInput({kind: 'key', key: button.dataset.key, modifiers}));
@@ -185,6 +333,24 @@
     };
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+    function suspendViewer() {
+      const hadControl = controlEnabled;
+      controlEnabled = false; updateControlUI(); resetView(); retireStream();
+      if (hadControl) relinquishControl();
+    }
+    function scheduleResume() {
+      if (document.visibilityState === 'hidden' || $('app').classList.contains('hidden')) return;
+      clearTimeout(resumeTimer);
+      $('status').textContent = 'Reconnecting…';
+      resumeTimer = setTimeout(load, 250);
+    }
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' ? suspendViewer() : scheduleResume());
+    window.addEventListener('pagehide', suspendViewer);
+    window.addEventListener('pageshow', scheduleResume);
+    window.addEventListener('online', scheduleResume);
+    window.addEventListener('focus', scheduleResume);
+    window.addEventListener('resize', () => { clampView(); applyViewTransform(); });
+    updateControlUI();
     load();
   </script>
 </body>
