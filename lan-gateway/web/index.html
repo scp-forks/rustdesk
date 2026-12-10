@@ -23,14 +23,14 @@
     input, textarea { width: 100%; color: #fff; background: #0b1320; border: 1px solid #3b5273; border-radius: 12px; padding: .85rem; }
     #login button { width: 100%; margin-top: 12px; background: #1768c7; border-color: #3a8ff0; }
     #error { min-height: 1.25em; color: #ff9b9b; }
-    #app { position: relative; width: 100%; height: 100%; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+    #app { position: relative; width: 100%; height: 100%; min-height: 0; display: grid; grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr); overflow: hidden; }
     header { display: flex; gap: 8px; align-items: center; padding: max(10px, env(safe-area-inset-top)) 64px 10px 12px; overflow-x: auto; background: #09111ee8; border-bottom: 1px solid #253653; }
     #displays { display: flex; gap: 8px; }
     .brand { font-weight: 700; white-space: nowrap; margin-right: 4px; }
     #status { margin-left: auto; color: #86d49b; font-size: .85rem; white-space: nowrap; }
-    main { width: 100%; height: 100%; min-width: 0; min-height: 0; display: grid; place-items: center; overflow: hidden; padding: 8px; touch-action: none; }
+    main { width: 100%; height: 100%; min-width: 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; padding: 8px; touch-action: none; }
     #screen { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; touch-action: none; user-select: none; -webkit-user-drag: none; background: #000; border-radius: 6px; box-shadow: 0 10px 40px #000c; transform-origin: center; will-change: transform; }
-    footer { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; padding: 10px max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); background: #09111ee8; border-top: 1px solid #253653; }
+    footer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 8px; padding: 10px max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); background: #09111ee8; border-top: 1px solid #253653; }
     #modeButton { white-space: nowrap; color: #b9edc7; border-color: #47715a; }
     #modeButton.control { color: #ffd2b0; background: #4b2b1c; border-color: #b66f42; }
     #immersiveButton { position: fixed; z-index: 10; top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); width: 42px; height: 42px; display: grid; place-items: center; padding: 0; color: #e9f4ff; background: rgba(9, 17, 30, .66); border-color: rgba(155, 199, 255, .55); box-shadow: 0 4px 18px #0008; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); opacity: .78; }
@@ -46,10 +46,14 @@
     #app.immersive #immersiveButton .expandIcon { display: none; }
     #app.immersive #immersiveButton .collapseIcon { display: block; }
     #keys { display: flex; gap: 6px; overflow-x: auto; }
-    #textPanel { position: fixed; inset: auto 10px calc(74px + env(safe-area-inset-bottom)) 10px; display: flex; gap: 8px; padding: 10px; background: #111d30; border: 1px solid #334b6c; border-radius: 14px; box-shadow: 0 10px 40px #000c; }
+    #textPanel { margin: 0 10px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; padding: 10px; background: #111d30; border: 1px solid #334b6c; border-radius: 14px; box-shadow: 0 10px 40px #000c; }
     #textPanel textarea { resize: none; min-height: 48px; }
+    #draftStatus { grid-column: 1 / -1; font-size: .9rem; }
+    #draftStatus:empty { display: none; }
+    #micButton { min-width: 44px; padding: .5rem; }
+    #micButton svg { width: 22px; height: 22px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
     .danger { color: #ffc3c3; }
-    @media (max-width: 700px) { .brand { display: none; } footer { grid-template-columns: auto 1fr; } #status { display: none; } }
+    @media (max-width: 700px) { .brand { display: none; } #status { display: none; } }
   </style>
 </head>
 <body>
@@ -65,6 +69,7 @@
   <section id="app" class="hidden">
     <header><span class="brand">RustDesk LAN</span><nav id="displays"></nav><span id="status">LAN only</span></header>
     <main id="viewer"><img id="screen" alt="Selected Mac display"></main>
+    <div id="textPanel" class="hidden"><textarea id="text" rows="2" aria-label="Text to send" placeholder="Type text to send"></textarea><button id="sendText">Send</button><button id="closeText">Close</button><span id="draftStatus" role="status"></span></div>
     <footer id="controls">
       <button id="modeButton" type="button" title="View mode blocks all input to the Mac" aria-pressed="false">Mode: View</button>
       <div id="keys">
@@ -73,13 +78,13 @@
         <button data-key="Escape">Esc</button><button data-key="Tab">Tab</button><button data-key="Enter">Return</button>
         <button data-key="ArrowLeft">←</button><button data-key="ArrowUp">↑</button><button data-key="ArrowDown">↓</button><button data-key="ArrowRight">→</button>
       </div>
+      <button id="micButton" aria-label="Dictate text" title="Dictate text" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-4 0h8"/></svg></button>
       <button id="textButton">Keyboard</button>
     </footer>
     <button id="immersiveButton" type="button" title="Enter immersive view" aria-label="Enter immersive view">
       <svg class="expandIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>
       <svg class="collapseIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/></svg>
     </button>
-    <div id="textPanel" class="hidden"><textarea id="text" rows="1" placeholder="Type text to send"></textarea><button id="sendText">Send</button><button id="closeText">Close</button></div>
   </section>
   <script>
     const $ = id => document.getElementById(id);
@@ -185,9 +190,12 @@
       const rect = event.currentTarget.getBoundingClientRect();
       return {x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)), y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))};
     }
+    function postInput(values) {
+      return api('/api/input', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams({...values, client: streamClient})});
+    }
     function sendInput(values) {
       if (!controlEnabled) return Promise.resolve();
-      return api('/api/input', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams({...values, client: streamClient})}).catch(error => $('status').textContent = error.message);
+      return postInput(values).catch(error => $('status').textContent = error.message);
     }
     function applyViewTransform() {
       $('screen').style.transform = `translate3d(${viewX}px, ${viewY}px, 0) scale(${viewScale})`;
@@ -293,7 +301,7 @@
       if (!controlEnabled) {
         rightClick = false; modifiers = 0; $('rightClick').classList.remove('active');
         document.querySelectorAll('[data-mod]').forEach(button => button.classList.remove('active'));
-        $('textPanel').classList.add('hidden');
+        closeDraft();
       }
     }
     async function setControlMode(enabled) {
@@ -311,11 +319,99 @@
     $('rightClick').onclick = () => { rightClick = !rightClick; $('rightClick').classList.toggle('active', rightClick); };
     document.querySelectorAll('[data-mod]').forEach(button => button.onclick = () => { const bit = Number(button.dataset.mod); modifiers ^= bit; button.classList.toggle('active', !!(modifiers & bit)); });
     document.querySelectorAll('[data-key]').forEach(button => button.onclick = () => sendInput({kind: 'key', key: button.dataset.key, modifiers}));
-    $('textButton').onclick = () => { $('textPanel').classList.remove('hidden'); $('text').focus(); };
-    $('closeText').onclick = () => $('textPanel').classList.add('hidden');
-    $('sendText').onclick = () => { if ($('text').value) sendInput({kind: 'text', text: $('text').value}); $('text').value = ''; };
+    const draft = $('text'), draftStatus = $('draftStatus'), mic = $('micButton');
+    const keyboardHint = 'Tap the microphone on your keyboard to dictate.';
+    let recognition = null, draftGeneration = 0, sending = false;
+
+    function stopDictation() {
+      const active = recognition;
+      recognition = null;
+      mic.setAttribute('aria-pressed', 'false');
+      mic.classList.remove('active');
+      if (active) active.abort();
+    }
+    function closeDraft() {
+      ++draftGeneration;
+      stopDictation();
+      draft.blur();
+      $('textPanel').classList.add('hidden');
+    }
+    function openDraft() {
+      $('textPanel').classList.remove('hidden');
+      draft.focus();
+    }
+    $('textButton').onclick = () => { stopDictation(); draftStatus.textContent = ''; openDraft(); };
+    $('closeText').onclick = closeDraft;
+    draft.oninput = () => { stopDictation(); draftStatus.textContent = ''; };
+    mic.onclick = () => {
+      if (!controlEnabled || sending) return;
+      openDraft();
+      if (recognition) { recognition.stop(); return; }
+      const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+      draftStatus.textContent = keyboardHint;
+      if (!Speech) return;
+      const prefix = draft.value.slice(0, draft.selectionStart);
+      const suffix = draft.value.slice(draft.selectionEnd);
+      try {
+        const active = new Speech();
+        recognition = active;
+        active.lang = navigator.language;
+        active.continuous = true;
+        active.interimResults = true;
+        active.onresult = event => {
+          if (recognition !== active) return;
+          const spoken = Array.from(event.results, result => result[0].transcript)
+            .reduce((line, part) => line + (line && part && !/\s$/.test(line) && /^[\p{L}\p{N}]/u.test(part) ? ' ' : '') + part, '');
+          const gap = prefix && !/\s$/.test(prefix) && /^[\p{L}\p{N}]/u.test(spoken) ? ' ' : '';
+          draft.value = prefix + gap + spoken + suffix;
+          const caret = prefix.length + gap.length + spoken.length;
+          draft.setSelectionRange(caret, caret);
+        };
+        active.onerror = () => {
+          if (recognition !== active) return;
+          stopDictation();
+          draftStatus.textContent = keyboardHint;
+        };
+        active.onend = () => {
+          if (recognition !== active) return;
+          recognition = null;
+          stopDictation();
+          draftStatus.textContent = draft.value ? 'Review your text and tap Send.' : keyboardHint;
+        };
+        active.start();
+        mic.setAttribute('aria-pressed', 'true');
+        mic.classList.add('active');
+        draftStatus.textContent = 'Listening…';
+      } catch (_) { stopDictation(); draftStatus.textContent = keyboardHint; }
+    };
+    $('sendText').onclick = async () => {
+      if (!controlEnabled || sending || !draft.value) return;
+      stopDictation();
+      sending = true;
+      draft.readOnly = true;
+      $('sendText').disabled = true;
+      const generation = draftGeneration;
+      const characters = Array.from(draft.value);
+      draftStatus.textContent = 'Sending…';
+      try {
+        for (let i = 0; i < characters.length; i += 64) {
+          if (!controlEnabled || generation !== draftGeneration) break;
+          const chunk = characters.slice(i, i + 64).join('');
+          await postInput({kind: 'text', text: chunk});
+          draft.value = draft.value.slice(chunk.length);
+        }
+        draftStatus.textContent = draft.value ? 'Send interrupted. Review the remaining text.' : 'Sent.';
+      } catch (error) {
+        draftStatus.textContent = 'Send interrupted. Check the text on the Mac before retrying. ' + error.message;
+      } finally {
+        sending = false;
+        draft.readOnly = false;
+        $('sendText').disabled = false;
+      }
+    };
     const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement;
     async function setImmersive(enabled) {
+      if (enabled) closeDraft();
       $('app').classList.toggle('immersive', enabled);
       $('immersiveButton').title = enabled ? 'Show controls' : 'Enter immersive view';
       $('immersiveButton').setAttribute('aria-label', enabled ? 'Show controls' : 'Enter immersive view');
@@ -348,7 +444,7 @@
     window.addEventListener('pagehide', suspendViewer);
     window.addEventListener('pageshow', scheduleResume);
     window.addEventListener('online', scheduleResume);
-    window.addEventListener('focus', scheduleResume);
+    window.addEventListener('focus', () => { if (!controlEnabled) scheduleResume(); });
     window.addEventListener('resize', () => { clampView(); applyViewTransform(); });
     updateControlUI();
     load();

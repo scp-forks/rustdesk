@@ -928,13 +928,16 @@ fn handle_input(
             if text.chars().count() > 256 {
                 return Err("text is too long".to_owned());
             }
-            let down = CGEvent::new_keyboard_event(event_source()?, 0, true)
-                .map_err(|_| "cannot create keyboard event")?;
-            down.set_string(text);
-            down.post(CGEventTapLocation::HID);
-            let up = CGEvent::new_keyboard_event(event_source()?, 0, false)
-                .map_err(|_| "cannot create keyboard event")?;
-            up.post(CGEventTapLocation::HID);
+            if !unsafe { AXIsProcessTrusted() } {
+                return Err("Grant Accessibility permission on the Mac".to_owned());
+            }
+            let source = event_source()?;
+            for character in text.chars() {
+                let (down, up) = text_key_events(&source, character)?;
+                down.post(CGEventTapLocation::HID);
+                up.post(CGEventTapLocation::HID);
+                thread::sleep(Duration::from_millis(3));
+            }
         }
         "key" => {
             let key = params.get("key").ok_or("missing key")?;
@@ -1027,6 +1030,20 @@ fn unit_value(value: Option<&String>, name: &str) -> Result<f64, String> {
 fn event_source() -> Result<CGEventSource, String> {
     CGEventSource::new(CGEventSourceStateID::HIDSystemState)
         .map_err(|_| "cannot create input event source".to_owned())
+}
+
+fn text_key_events(source: &CGEventSource, character: char) -> Result<(CGEvent, CGEvent), String> {
+    // Quartz keyboard events have a small Unicode payload. Keep surrogate pairs together.
+    let mut units = [0; 2];
+    let text = character.encode_utf16(&mut units);
+    let make_event = |down| {
+        let event = CGEvent::new_keyboard_event(source.clone(), 0, down)
+            .map_err(|_| "cannot create text event".to_owned())?;
+        event.set_flags(CGEventFlags::empty());
+        event.set_string_from_utf16_unchecked(text);
+        Ok::<_, String>(event)
+    };
+    Ok((make_event(true)?, make_event(false)?))
 }
 
 fn post_mouse(
